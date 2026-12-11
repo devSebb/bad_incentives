@@ -10,8 +10,12 @@ describe("filing rules", () => {
     expect(canUseNickname("b", "a")).toBe(false);
   });
   it("admits submission ten, but not eleven", () => {
-    expect(rateLimited(9)).toBe(false);
-    expect(rateLimited(10)).toBe(true);
+    expect(rateLimited(9, 0)).toBe(false);
+    expect(rateLimited(10, 0)).toBe(true);
+  });
+  it("admits submission forty from a shared IP, but not forty-one", () => {
+    expect(rateLimited(9, 39)).toBe(false);
+    expect(rateLimited(0, 40)).toBe(true);
   });
   it("requires an identity and no earlier run for this shift and version", () => {
     expect(isFirstAttempt("p", false)).toBe(true);

@@ -1,18 +1,19 @@
 export const SUBMISSION_LIMIT = 10;
+export const IP_SUBMISSION_LIMIT = 40;
 
 export function canUseNickname(playerHash: string | null, owner: string | null) {
   return owner === null || playerHash === owner;
 }
 
-export function rateLimited(recentCount: number) {
-  return recentCount >= SUBMISSION_LIMIT;
+export function rateLimited(recentCount: number, recentIpCount: number) {
+  return recentCount >= SUBMISSION_LIMIT || recentIpCount >= IP_SUBMISSION_LIMIT;
 }
 
 export function isFirstAttempt(playerHash: string | null, hasEarlierRun: boolean) {
   return playerHash !== null && !hasEarlierRun;
 }
 
-/** Reference rule; file_run aggregates this in SQL to avoid an unbounded fetch. */
+/** Reference rule; file_run_v2 aggregates this in SQL to avoid an unbounded fetch. */
 export function dedupedRank(nickname: string, profit: number, runs: readonly { nickname: string; profit: number }[]) {
   const own = nickname.toLowerCase();
   const higher = new Set(runs.filter(r => r.profit > profit).map(r => r.nickname.toLowerCase()));

@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { z } from "zod";
-import { canUseNickname, histogram, percentile, rateLimited, SUBMISSION_LIMIT } from "../../../lib/board";
+import { canUseNickname, histogram, IP_SUBMISSION_LIMIT, percentile, rateLimited, SUBMISSION_LIMIT } from "../../../lib/board";
 import { dbRead, dbWrite, todayUTC } from "../../../lib/db";
 import { runShift, dailySeed } from "../../../lib/sim";
 import { MAX_NOTCH, SHIFT_TICKS, SIM_VERSION, type Memo } from "../../../lib/sim/types";
@@ -39,6 +39,28 @@ const submitSchema = z.object({
     .refine((m) => m.every((x, i) => i === 0 || x.tick >= m[i - 1].tick), "Memos must be in tick order"),
 });
 
+let warnedMissingSecret = false;
+let loggedMissingIp = false;
+function requestIpHash(request: Request) {
+  const production = process.env.VERCEL_ENV === "production";
+  // Vercel sets this header at ingress from the peer IP, not the client's forwarding headers.
+  const ip = request.headers.get("x-vercel-forwarded-for")?.split(",", 1)[0].trim();
+  if (!ip && production && !loggedMissingIp) {
+    console.error("Missing x-vercel-forwarded-for in production; skipping the IP submission limit.");
+    loggedMissingIp = true;
+  }
+  const secret = process.env.RATE_LIMIT_SECRET;
+  if (!secret) {
+    if (production) return saveFailed("Missing RATE_LIMIT_SECRET in production");
+    if (!warnedMissingSecret) {
+      console.warn("Missing RATE_LIMIT_SECRET; skipping the IP submission limit outside production.");
+      warnedMissingSecret = true;
+    }
+    return null;
+  }
+  return ip ? createHmac("sha256", secret).update(ip).digest("hex") : null;
+}
+
 function refused(status: 409 | 429) {
   const error = status === 409 ? "That name belongs to another manager" : "Too many submissions. Try again later.";
   return Response.json({ error }, { status });
@@ -71,22 +93,27 @@ export async function POST(request: Request) {
   }
 
   const playerHash = player ? createHash("sha256").update(player).digest("hex") : null;
+  const ipHash = requestIpHash(request);
+  if (ipHash instanceof Response) return ipHash;
   const db = dbWrite();
-  const { data: gate, error: gateError } = await db.rpc("run_gate", { p_name: nickname, p_hash: playerHash }).single<{
-    conflicting_owner: string | null; recent_count: number;
+  const { data: gate, error: gateError } = await db.rpc("run_gate_v2", {
+    p_name: nickname, p_hash: playerHash, p_ip_hash: ipHash,
+  }).single<{
+    conflicting_owner: string | null; recent_count: number; recent_ip_count: number;
   }>();
   if (gateError || !gate) return saveFailed(gateError?.code);
   if (!canUseNickname(playerHash, gate.conflicting_owner)) return refused(409);
-  if (rateLimited(gate.recent_count)) return refused(429);
+  if (rateLimited(gate.recent_count, ipHash === null ? 0 : gate.recent_ip_count)) return refused(429);
 
   const seed = dailySeed(date);
   const result = runShift(seed, memos);
   const profit = Math.round(result.ledger.profit * 100) / 100;
 
-  const { data: receipt, error } = await db.rpc("file_run", {
+  const { data: receipt, error } = await db.rpc("file_run_v2", {
     p_limit: SUBMISSION_LIMIT,
+    p_ip_limit: IP_SUBMISSION_LIMIT,
     p_run: {
-      shift_date: date, sim_version: SIM_VERSION, player_hash: playerHash,
+      shift_date: date, sim_version: SIM_VERSION, player_hash: playerHash, ip_hash: ipHash,
       seed, nickname, memos, profit,
       robot_credits: Math.round(result.stats.robotCredits * 100) / 100,
       ledger: result.ledger, stats: result.stats, loopholes: result.loopholes,

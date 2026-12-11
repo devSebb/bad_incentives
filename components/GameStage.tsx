@@ -37,12 +37,17 @@ const MAX_STEPS_PER_FRAME = 60;
 /** Playtest: the old 10 ticks/s was too fast to follow. 1× = 5 ticks/s (6-minute shift), 3× = 2 minutes. */
 const TICKS_PER_SECOND_AT_1X = TICKS_PER_SECOND / 2;
 
-export default function GameStage({
-  renderLanding,
-}: {
+type LandingProps = { stage: ReactNode; onBegin: () => void };
+type GameStageProps = {
   /** Renders the landing (hero + sections). Receives the live world to place behind the hero, and the begin action. */
-  renderLanding: (props: { stage: ReactNode; onBegin: () => void }) => ReactNode;
-}) {
+  renderLanding: (props: LandingProps) => ReactNode;
+};
+
+function Landing({ renderLanding, stage, onBegin }: GameStageProps & LandingProps) {
+  return renderLanding({ stage, onBegin });
+}
+
+export default function GameStage({ renderLanding }: GameStageProps) {
   // Dates are read on the client only (never during prerender). Each shift freezes its own UTC date at start,
   // so a shift begun before midnight is filed (and its board shown) under the day it was played.
   const [runDate, setRunDate] = useState("");
@@ -54,6 +59,11 @@ export default function GameStage({
   const [run, setRun] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [paused, setPaused] = useState(false);
+  const [atOpening, setAtOpening] = useState(false);
+  const onPause = useCallback((pause: boolean) => {
+    setPaused(pause);
+    if (!pause) setAtOpening(false);
+  }, []);
   const speedRef = useRef(speed);
   const pausedRef = useRef(paused);
   useEffect(() => {
@@ -93,6 +103,7 @@ export default function GameStage({
     simRef.current = createSim(dailySeed(d), "running");
     setSpeed(2); // 2× = the 3-minute shift the copy promises; 1× is there for players who want to study it
     setPaused(true); // opening policy is set at 09:00 for free
+    setAtOpening(true);
     setRun((r) => r + 1);
   }, []);
 
@@ -137,20 +148,25 @@ export default function GameStage({
   const exitGame = useCallback(() => {
     simRef.current = createSim(dailySeed(todayUTC()), "attract");
     setPaused(false);
+    setAtOpening(false);
     setSpeed(1);
     setRun((r) => r + 1);
     setMode("attract");
   }, []);
 
   if (mode === "attract") {
-    return <>{renderLanding({ stage: (
-        <WorldBoundary key={`a${run}`} fallback={<Depot />}>
-          <World getState={getState} interactive={false} />
-        </WorldBoundary>
-      ), onBegin })}</>;
+    return (
+      <Landing
+        renderLanding={renderLanding}
+        stage={
+          <WorldBoundary key={`a${run}`} fallback={<Depot />}>
+            <World getState={getState} interactive={false} />
+          </WorldBoundary>
+        }
+        onBegin={onBegin}
+      />
+    );
   }
-
-  const atOpening = paused && simRef.current.tick === 0 && simRef.current.phase === "running";
 
   return (
     <div className="fixed inset-0 z-50 bg-[#F7F6F2]">
@@ -170,7 +186,7 @@ export default function GameStage({
         speed={speed}
         paused={paused}
         onSpeed={setSpeed}
-        onPause={setPaused}
+        onPause={onPause}
         onMemo={onMemo}
         onRestart={startShift}
         onSubmit={onSubmit}
@@ -188,7 +204,7 @@ export default function GameStage({
               Set your opening incentives. They&apos;re free before the clock starts — every memo after costs $25.
             </p>
             <button
-              onClick={() => setPaused(false)}
+              onClick={() => onPause(false)}
               className="mt-4 rounded-full bg-[#17171B] px-5 py-2.5 text-sm font-medium text-[#F7F6F2] transition hover:scale-[1.03] active:scale-95"
             >
               Open the depot ▶
