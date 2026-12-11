@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { MapControls } from "@react-three/drei";
 import * as T from "three";
@@ -10,6 +10,9 @@ import Fleet from "./Fleet";
 import Town from "./Town";
 import Effects from "./Effects";
 import Routes from "./Routes";
+import { cameraFrame } from "./framing";
+import Evidence from "./Evidence";
+import TowTruck from "./TowTruck";
 
 type Props = {
   getState: () => SimState;
@@ -18,10 +21,10 @@ type Props = {
   className?: string;
 };
 
-function Camera({n,interactive,game}:{n:number;interactive:boolean;game:boolean}) {
+type Tracking={selected:number|null;release:()=>void};
+function Camera({n,interactive,game,selected,getState}:{n:number;interactive:boolean;game:boolean;selected:number|null;getState:()=>SimState}) {
   const {get,size}=useThree(), center=n/2;
-  const rail=game&&size.width>=1000?Math.min(306,Math.max(248,size.width*.205)):0;
-  const zoom=Math.min((size.width-2*rail)/(n*1.49+1.1),size.height/(n*.83+2.65));
+  const {zoom,minZoom,maxZoom,x:focusX,z:focusZ}=cameraFrame(getState().world,size.width,size.height,interactive,game);
   const motionOK=useRef(true);
   useLayoutEffect(()=>{
     const cam=get().camera as T.OrthographicCamera;
@@ -31,24 +34,29 @@ function Camera({n,interactive,game}:{n:number;interactive:boolean;game:boolean}
     // has abundant vertical paper, so move the intact miniature up onto it.
     if(!interactive)cam.setViewOffset(size.width,size.height,0,size.height*(size.width<size.height?.145:.045),size.width,size.height);
     else cam.clearViewOffset();
-    cam.position.set(center+n*1.6,n*1.48,center+n*1.6);
-    cam.lookAt(center,.45,center);cam.updateProjectionMatrix();
-  },[get,zoom,center,n,interactive,size.width,size.height]);
-  useFrame(({clock,controls,camera:cam})=>{
+    cam.position.set(focusX+n*1.6,n*1.48,focusZ+n*1.6);
+    cam.lookAt(focusX,.45,focusZ);cam.updateProjectionMatrix();
+  },[get,zoom,focusX,focusZ,n,interactive,size.width,size.height]);
+  useFrame(({clock,controls,camera:cam},dt)=>{
     if(!interactive){
       const ang=Math.PI/4+(motionOK.current?Math.sin(clock.elapsedTime*.075)*.042:0);
       cam.position.set(center+Math.sin(ang)*n*2.26,n*1.48,center+Math.cos(ang)*n*2.26);
       cam.lookAt(center,.45,center);
     }else if(controls&&"target" in controls){
-      const target=controls.target as T.Vector3, limit=n*.31;
-      const x=T.MathUtils.clamp(target.x,center-limit,center+limit);
-      const z=T.MathUtils.clamp(target.z,center-limit,center+limit);
+      const target=controls.target as T.Vector3, limit=n*.52;
+      const r=selected===null?undefined:getState().robots.find(r=>r.id===selected);
+      const k=motionOK.current?1-Math.exp(-Math.min(dt,.1)*5.2):1;
+      const margin=Math.min(65,size.width*.1)/(cam as T.OrthographicCamera).zoom*Math.SQRT1_2;
+      const aimX=r?target.x+(r.pos.x+margin-target.x)*k:target.x;
+      const aimZ=r?target.z+(r.pos.y-margin-target.z)*k:target.z;
+      const x=T.MathUtils.clamp(aimX,center-limit,center+limit);
+      const z=T.MathUtils.clamp(aimZ,center-limit,center+limit);
       cam.position.x+=x-target.x;cam.position.z+=z-target.z;cam.position.y+=.45-target.y;
       target.set(x,.45,z);
     }
   });
-  return interactive?<MapControls makeDefault target={[center,.45,center]} enableRotate={false} minZoom={zoom*.85}
-    maxZoom={zoom*4.8} zoomSpeed={.85} panSpeed={.74} screenSpacePanning={false} enableDamping/>:null;
+  return interactive?<MapControls makeDefault target={[focusX,.45,focusZ]} enableRotate={false} enablePan={selected===null} minZoom={minZoom}
+    maxZoom={maxZoom} zoomSpeed={.85} panSpeed={.74} screenSpacePanning={false} enableDamping/>:null;
 }
 
 function Lighting({getState,n}:{getState:()=>SimState;n:number}) {
@@ -71,31 +79,42 @@ function Lighting({getState,n}:{getState:()=>SimState;n:number}) {
 }
 const clearSky=new T.Color("#ffffff"),rainSky=new T.Color("#c8dced");
 type Portal=RefObject<HTMLElement>;
-function Scene({getState,interactive=false,onRobotClick,portal}:Props&{portal:Portal}) {
+function Scene({getState,interactive=false,onRobotClick,portal,selected,release}:Props&{portal:Portal}&Tracking) {
   const world=getState().world;
   return <>
     <color attach="background" args={[palette.paper]}/>
     <fog attach="fog" args={[palette.paper,world.size*3.7,world.size*6]}/>
-    <Camera n={world.size} interactive={interactive} game={interactive&&getState().phase!=="attract"}/>
+    <Camera n={world.size} interactive={interactive} game={interactive&&getState().phase!=="attract"} selected={selected} getState={getState}/>
     <Lighting n={world.size} getState={getState}/>
-    <mesh rotation-x={-Math.PI/2} position-y={-.49} receiveShadow>
+    <mesh rotation-x={-Math.PI/2} position-y={-.49} receiveShadow onClick={e=>{if(e.delta<5)release();}}>
       <planeGeometry args={[800,800]}/><shadowMaterial transparent opacity={.15}/>
     </mesh>
     <Town world={world} getState={getState} portal={portal}/>
     <Routes getState={getState}/>
-    <Fleet getState={getState} onRobotClick={onRobotClick} portal={portal} interactive={interactive}/>
+    <Fleet getState={getState} onRobotClick={onRobotClick} portal={portal} interactive={interactive} selected={selected} release={release}/>
     <Effects getState={getState}/>
+    {/* EVIDENCE_SLOT */}
+    <Evidence getState={getState}/>
+    <TowTruck getState={getState}/>
   </>;
 }
 
 export default function World(props:Props) {
   const portal=useRef<HTMLDivElement>(null!);
-  return <div className={props.className} role="img" aria-label="Live isometric miniature city with eight autonomous delivery robots"
+  const [selected,setSelected]=useState<number|null>(null);
+  const release=useCallback(()=>setSelected(null),[]);
+  const choose=(id:number)=>{if(props.interactive)setSelected(id);props.onRobotClick?.(id);};
+  useEffect(()=>{
+    if(selected===null)return;
+    const key=(e:KeyboardEvent)=>{if(e.key==="Escape")release();};
+    window.addEventListener("keydown",key);return ()=>window.removeEventListener("keydown",key);
+  },[selected,release]);
+  return <div className={props.className} role={props.interactive?"region":"img"} aria-label="Live isometric miniature city with eight autonomous delivery robots"
     style={{width:"100%",height:"100%",overflow:"hidden",position:"relative",isolation:"isolate",background:palette.paper}}>
     <div ref={portal} style={{position:"absolute",inset:0,zIndex:2,pointerEvents:"none"}}/>
     <Canvas orthographic shadows={{type:T.PCFShadowMap}} dpr={[1,1.5]} camera={{near:.1,far:600}} gl={{antialias:true,alpha:false}}
-      onCreated={({gl})=>{gl.toneMapping=T.NoToneMapping;}}>
-      <Scene {...props} portal={portal}/>
+      onPointerMissed={release} onCreated={({gl})=>{gl.toneMapping=T.NoToneMapping;}}>
+      <Scene {...props} onRobotClick={props.interactive?choose:props.onRobotClick} portal={portal} selected={selected} release={release}/>
     </Canvas>
   </div>;
 }

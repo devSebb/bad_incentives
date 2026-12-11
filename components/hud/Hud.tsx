@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { palette } from "@/lib/design";
-import { LEVERS, LOOPHOLES, SHIFT_TICKS, type Incentives, type LoopholeId, type SimEventKind, type SimState } from "@/lib/sim/types";
+import { LEVERS, LOOPHOLES, SHIFT_TICKS, type Incentives, type SimEventKind, type SimState } from "@/lib/sim/types";
 import { Board } from "./Board";
+import { BoardNotice } from "./BoardNotice";
 import { Console } from "./Console";
+import { Discovery } from "./Discovery";
+import { recordCases } from "./casebook";
 import { Ledgers } from "./Ledgers";
 import { canIssuePolicy, cash, clock, MEMO_LIMIT, policyKey, snapshot, type HudSnapshot } from "./model";
 import styles from "./hud.module.css";
@@ -50,31 +53,34 @@ function Timeline({ s, speed, paused, onSpeed, onPause }: { s: HudSnapshot } & P
   </section>;
 }
 
-function ToastQueue({ ids }: { ids: LoopholeId[] }) {
-  const [position, setPosition] = useState(0);
-  const id = ids[position];
-  useEffect(() => {
-    if (!id) return;
-    const timeout = window.setTimeout(() => setPosition(i => i + 1), 5000);
-    return () => window.clearTimeout(timeout);
-  }, [id]);
-  const index = LOOPHOLES.findIndex(l => l.id === id);
-  if (index === -1) return null;
-  const card = LOOPHOLES[index];
-  return <aside key={id} role="status" className={styles.toast}>
-    <div className={styles.statusLine}><span className={styles.overline}>Loophole discovered</span><span className={styles.badge}>№ {String(index + 1).padStart(2, "0")}</span></div>
-    <h3>{card.name}</h3><p>{card.blurb}</p><p className={styles.twin}>Real-world twin: <b>{card.twin}</b></p>
-    <div className={styles.tag}>Loopholes found {position + 1}/{LOOPHOLES.length}</div>
-  </aside>;
-}
-
 export function Hud({ getState, onMemo, onSubmit, onRestart, onExit, date, ...transport }: HudProps) {
   const [s, setSnapshot] = useState(() => snapshot(getState()));
   const [open, setOpen] = useState<"policy" | "ledger" | null>(null);
+  const [caseIndex, setCaseIndex] = useState(0);
+  const autoPaused = useRef(false);
+  const resumeTimer = useRef(0);
+  const discovery = s.loopholes[caseIndex];
+  const holdForStamp = useEffectEvent(() => {
+    if (s.phase !== "running" || (transport.paused && !autoPaused.current)) return;
+    window.clearTimeout(resumeTimer.current);
+    autoPaused.current = true;
+    transport.onPause(true);
+    resumeTimer.current = window.setTimeout(() => {
+      if (autoPaused.current) { autoPaused.current = false; transport.onPause(false); }
+    }, 1200);
+  });
+  // Keep the short transport hold independent of the four-second card: early
+  // dismissal doesn't shorten it; a chained discovery starts its own hold.
+  useEffect(() => { if (discovery) holdForStamp(); }, [discovery]);
+  useEffect(() => () => window.clearTimeout(resumeTimer.current), []);
+  const saveDiscoveries = useEffectEvent(() => recordCases(s.loopholes, date || new Date().toISOString().slice(0, 10)));
+  useEffect(() => {
+    if (s.phase !== "attract" && s.loopholes.length) saveDiscoveries();
+  }, [s.seed, s.phase, s.loopholes.length, date]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       const live = getState();
-      setSnapshot(prev => prev.tick === live.tick && prev.phase === live.phase && prev.seed === live.seed && prev.memoTicks.length === live.memos.length &&
+      setSnapshot(prev => prev.tick === live.tick && prev.phase === live.phase && prev.seed === live.seed && prev.memoTicks.length === live.memos.length && prev.loopholes.length === live.loopholes.length &&
         LEVERS.every(l => prev.incentives[l.id] === live.incentives[l.id]) ? prev : snapshot(live, prev));
     }, 100);
     return () => window.clearInterval(timer);
@@ -106,9 +112,12 @@ export function Hud({ getState, onMemo, onSubmit, onRestart, onExit, date, ...tr
     </div>
     <div className={styles.mobileTabs}><button aria-expanded={open === "policy"} onClick={() => setOpen(open === "policy" ? null : "policy")}>Policy console <span>{open === "policy" ? "−" : "+"}</span></button>
       <button aria-expanded={open === "ledger"} onClick={() => setOpen(open === "ledger" ? null : "ledger")}>Ledger <span>{cash(s.ledger.profit)}</span></button></div>
-    <Timeline s={s} {...transport} />
-    {s.phase === "running" && <ToastQueue key={s.seed} ids={s.loopholes} />}
-    {s.phase === "ended" && <Board s={s} onSubmit={onSubmit} onRestart={onRestart} onExit={onExit} date={date} />}
+    <Timeline s={s} {...transport} onPause={p => { autoPaused.current = false; transport.onPause(p); }} />
+    {s.phase === "running" && s.boardTarget.required !== undefined &&
+      <BoardNotice key={s.boardTarget.hit === undefined ? "request" : "result"} target={s.boardTarget} />}
+    {discovery && <Discovery key={discovery} id={discovery} quote={s.quotes[discovery]} count={caseIndex + 1}
+      onDismiss={() => setCaseIndex(i => i + 1)} />}
+    {s.phase === "ended" && !discovery && <Board s={s} onSubmit={onSubmit} onRestart={onRestart} onExit={onExit} date={date} />}
   </div>;
 }
 

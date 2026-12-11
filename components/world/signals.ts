@@ -4,6 +4,15 @@ import { TICKS_PER_SECOND } from "../../lib/sim/types";
 export const DISPLAY_TPS = TICKS_PER_SECOND / 2;
 export const districtTone = { near: "#cfac85", hill: "#8da9bd" } as const;
 
+export function batteryReading(value:number){
+  const charge=Math.min(100,Math.max(0,value));
+  return {lit:Math.ceil(charge/20),color:charge<15?"#f34d42":charge<40?"#ffae32":"#67d99a"};
+}
+
+export function cargoLabel(parcel?:Parcel){
+  return parcel?`Parcel #${parcel.id} · $${parcel.value} · ${parcel.fragile?"fragile":"standard"}${parcel.damaged?" · damaged":""}`:"Parcel bay empty";
+}
+
 // Shared by the on-map instrument and the legend. Every path fits a 16px dial.
 export const glyphs = {
   parcel: { d:"M2 4.5 8 1.7l6 2.8v7L8 14.5l-6-3z M2.3 4.7 8 7.5l5.7-2.8 M8 7.5v6.7 M5.1 3.1l5.8 2.8", label:"Delivering" },

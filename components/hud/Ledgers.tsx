@@ -24,7 +24,7 @@ function Count({ value, money = false }: { value: number; money?: boolean }) {
 
 export function Breakdown({ ledger }: { ledger: Ledger }) {
   return <dl className={styles.breakdown}>{rows.map(([key, name]) => <div key={key}>
-    <dt>{name}</dt><dd>{cash(key === "revenue" ? ledger[key] : -Math.abs(ledger[key]))}</dd>
+    <dt>{name}</dt><dd>{cash(key === "revenue" ? ledger[key] : -Math.abs(ledger[key] ?? 0))}</dd>
   </div>)}</dl>;
 }
 
@@ -51,6 +51,6 @@ export function Ledgers({ s }: { s: HudSnapshot }) {
       <span className={styles.tag}>Reward / return</span>
       {[credits, profit].map((v, i) => <div key={i} className={styles.bar}><i style={{ width: `${Math.abs(v) / scale * 50}%`, left: v >= 0 ? "50%" : `${50 - Math.abs(v) / scale * 50}%`, background: i ? moneyColor : palette.reward }} /></div>)}
     </div>
-    <details className={styles.details} open><summary>Company breakdown <span aria-hidden>＋</span></summary><Breakdown ledger={s.ledger} /></details>
+    <details className={styles.details}><summary>Company breakdown <span aria-hidden>＋</span></summary><Breakdown ledger={s.ledger} /></details>
   </section>;
 }

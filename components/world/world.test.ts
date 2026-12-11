@@ -2,11 +2,40 @@ import { describe, expect, it } from "vitest";
 import { createSim } from "../../lib/sim";
 import { heightAt } from "./relief";
 import { canShowThought } from "./visibility";
-import { destination, DISPLAY_TPS, orderQueues } from "./signals";
+import { batteryReading, cargoLabel, destination, DISPLAY_TPS, orderQueues } from "./signals";
+import { cameraFrame } from "./framing";
 import { houseFrame, warehouseFrame } from "./addresses";
 import { arrangeGauges, arrangeNotes } from "./notes";
 
 describe("the physical model", () => {
+  it("starts at street scale in the game but retains the hero and zoom-out overview",()=>{
+    const {world}=createSim(411);
+    const hero=cameraFrame(world,1440,900,false,false),game=cameraFrame(world,1440,900,true,true);
+    const overview=(1440-2*(1440*.205))/(world.size*1.49+1.1);
+    expect(game.zoom/overview).toBeCloseTo(1.95);
+    expect(game.minZoom).toBeLessThan(overview);expect(game.maxZoom).toBeGreaterThan(game.zoom);
+    expect(hero.x).toBe(world.size/2);expect(hero.z).toBe(world.size/2);
+    for(const [width,height] of [[390,844],[844,390],[1440,900]]){
+      const {minZoom,maxZoom,zoom}=cameraFrame(world,width,height,true,true);
+      expect(zoom).toBeGreaterThan(minZoom);expect(zoom).toBeLessThan(maxZoom);
+    }
+  });
+
+  it("drains five battery lamps and changes colour strictly below the warning thresholds",()=>{
+    expect(batteryReading(100).lit).toBe(5);expect(batteryReading(60).lit).toBe(3);
+    expect(batteryReading(40)).toEqual({lit:2,color:"#67d99a"});
+    expect(batteryReading(39.9).color).toBe("#ffae32");
+    expect(batteryReading(15).color).toBe("#ffae32");
+    expect(batteryReading(14.9)).toEqual({lit:1,color:"#f34d42"});
+    expect(batteryReading(0).lit).toBe(0);
+  });
+
+  it("keeps a fragile parcel's identity and value visible even after damage",()=>{
+    const parcel={...createSim(411).parcels[0],id:3,value:22,fragile:true,damaged:true};
+    expect(cargoLabel(parcel)).toBe("Parcel #3 · $22 · fragile · damaged");
+    expect(cargoLabel()).toBe("Parcel bay empty");
+  });
+
   it("keeps the water flat and drives continuously up to the hill plateau", () => {
     const { world } = createSim(411);
     const canal = world.tiles.indexOf("canal") % world.size;

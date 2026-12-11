@@ -10,9 +10,10 @@ import { heightAt } from "./relief";
 import { houseFrame, warehouseFrame } from "./addresses";
 import { Orders, DistrictPlate, type Address, type Plate } from "./OrderBadges";
 import { districtTone } from "./signals";
+import Headquarters from "./Headquarters";
 
 type V3 = [number, number, number];
-type Shape = "box" | "round" | "cone" | "leaf" | "gable";
+type Shape = "box" | "round" | "cone" | "leaf" | "gable" | "hip";
 type Part = { at: V3; size: V3; color: string; spin: number; tilt: number; pitch:number };
 const box = new T.BoxGeometry(1, 1, 1);
 const cylinder = new T.CylinderGeometry(.5, .5, 1, 12);
@@ -21,7 +22,11 @@ const leaf = new T.IcosahedronGeometry(.53, 1);
 const roofShape = new T.Shape();
 roofShape.moveTo(-.5, 0); roofShape.lineTo(0, 1); roofShape.lineTo(.5, 0); roofShape.closePath();
 const roof = new T.ExtrudeGeometry(roofShape, { depth: 1, bevelEnabled: false }).translate(0, 0, -.5);
-const geometry = { box, round: cylinder, cone, leaf, gable: roof };
+const hip=new T.BufferGeometry();
+const ridge=[[-.5,0,.5],[.5,0,.5],[.5,0,-.5],[-.5,0,-.5],[0,1,.28],[0,1,-.28]];
+hip.setAttribute("position",new T.Float32BufferAttribute([0,1,4,1,2,5,1,5,4,2,3,5,3,0,4,3,4,5].flatMap(i=>ridge[i]),3));
+hip.computeVertexNormals();
+const geometry = { box, round: cylinder, cone, leaf, gable: roof, hip };
 const stone = "#d5d2c9", warm = "#f4f1e9", trim = "#b1b1ac", glass = "#7e9095";
 
 function Batch({ parts, shape }: { parts: Part[]; shape: Shape }) {
@@ -42,7 +47,7 @@ function Batch({ parts, shape }: { parts: Part[]; shape: Shape }) {
 }
 
 function layout(w: World) {
-  const batches: Record<Shape, Part[]> = { box: [], round: [], cone: [], leaf: [], gable: [] };
+  const batches: Record<Shape, Part[]> = { box: [], round: [], cone: [], leaf: [], gable: [], hip:[] };
   const halos:Halo[]=[];
   const halo=(x:number,z:number,sx:number,sz:number)=>halos.push([x,.081+heightAt(w,x,z),z,sx,sz]);
   function add(at: V3, size: V3, color: string, shape: Shape = "box", spin = 0, tilt = 0, pitch=0) {
@@ -127,21 +132,36 @@ function layout(w: World) {
   shop(0,.69,-.38,1.74,1.09,1.22,p.paperHi);
   shop(0,1.25,-.38,1.82,.10,1.34,stone);
   shop(0,1.32,-.38,1.73,.04,1.24,warm);
+  // Continuous smoked clerestory, mullions and a slender floating dock canopy.
+  shop(0,1.085,.247,1.73,.24,.026,"#89a3a6");
+  shop(.877,1.085,-.38,.025,.24,1.21,"#87a0a3");
+  for(const y of [.966,1.202]){
+    shop(0,y,.265,1.78,.022,.045,"#cad5cf");shop(.889,y,-.38,.040,.022,1.23,"#cad5cf");
+  }
+  for(let i=0;i<9;i++)shop(-.84+i*.21,1.085,.266,.016,.23,.012,"#d1dad4");
+  for(let i=0;i<6;i++)shop(.895,1.085,-.94+i*.225,.012,.23,.018,"#d1dad4");
+  shop(0,.936,.405,1.82,.065,.38,"#abb9b1");
+  shop(0,.902,.583,1.78,.035,.040,"#687f7b");
+  for(const x of [-.85,.85]){shop(x,.53,.53,.027,.75,.04,"#91a29a");shop(x,.185,.53,.074,.077,.085,stone);}
   const dockXs=footprint&&w.docks?.length?w.docks.map(v=>
     ((v.x+.5-depot.cx)*Math.cos(depot.spin)-(v.y+.5-depot.cz)*Math.sin(depot.spin))/depot.sx):[-.21];
   for(const u of dockXs){
     const width=Math.min(.9,1.46/dockXs.length);
     shop(u,.50,.25,width,.75,.06,"#9ba59e");
     for(let i=0;i<7;i++)shop(u,.19+i*.095,.289,width*.91,.048,.025,"#d5d6cf");
-    shop(u,.93,.40,width*1.15,.055,.38,"#abb9b1");
+    shop(u,.897,.445,width*.64,.011,.051,"#fffbe5");
     shop(u,.16,.35,width*.97,.035,.26,"#e6dcc3");
   }
   if(!footprint){shop(.55,.42,.252,.36,.56,.055,"#63746f");shop(.55,.58,.287,.24,.14,.025,"#c3d5ce");}
-  for(let i=0;i<4;i++) shop(.885,.85,-.72+i*.23,.032,.26,.18,glass);
-  shop(-.44,1.43,-.59,.54,.20,.37,"#bebfb6");
-  for(let i=0;i<5;i++) shop(-.64+i*.097,1.539,-.59,.035,.012,.28,"#929891");
-  shop(.50,1.43,-.64,.25,.22,.25,trim,"round");
-  shop(.50,1.56,-.64,.31,.055,.31,stone,"round");
+  for(let i=0;i<3;i++) shop(.884,.60,-.04+i*.09,.032,.26,.061,glass);
+  shop(-.58,1.41,-.72,.35,.14,.29,"#bebfb6");
+  for(let i=0;i<5;i++) shop(-.72+i*.07,1.49,-.72,.026,.012,.21,"#929891");
+  for(const x of [-.14,.36])for(const z of [-.65,-.23]){
+    shop(x,1.385,z,.32,.09,.21,"#acb7af");
+    shop(x,1.451,z,.475,.054,.36,"#c4cfc9");shop(x,1.482,z,.444,.014,.33,"#69818d");
+    for(const k of [-.111,0,.111])shop(x+k,1.492,z,.009,.005,.328,"#b6c7c6");
+    shop(x,1.492,z,.443,.005,.011,"#b6c7c6");
+  }
   // Keep the loading dock clear beside the active shutter.
   const stack = new T.Vector3(.71*depot.sx,.19,.37*depot.sz).applyAxisAngle(new T.Vector3(0,1,0),depot.spin)
     .add(new T.Vector3(depot.cx,.075+heightAt(w,depot.cx,depot.cz),depot.cz));
@@ -152,8 +172,8 @@ function layout(w: World) {
     halo(cx,cz,1.7,1.8);
     const mod=h.door ? .84 : 1, setback=h.door ? .07 : 0;
     const houseBench=bench(cx-setback*Math.sin(spin),cz-setback*Math.cos(spin),spin,base);
-    function b(x:number,y:number,z:number,sx:number,sy:number,sz:number,c:string,s:Shape="box"){
-      houseBench(x*mod,y,z*mod,sx*mod,sy,sz*mod,c,s);
+    function b(x:number,y:number,z:number,sx:number,sy:number,sz:number,c:string,s:Shape="box",turn=0){
+      houseBench(x*mod,y,z*mod,sx*mod,sy,sz*mod,c,s,turn);
     }
     if(hill) {
       add([cx,elevation+.16,cz], [1.00,.25,1.00],"#bec9ca","box",spin);
@@ -161,15 +181,33 @@ function layout(w: World) {
     }
     b(0,.045,0,1.04,.1,1.01,"#cccbbf");
     const H = .68 + (h.id%3)*.1, wall = ["#fcfaf4","#f3f0e7","#fffdf5"][h.id%3];
-    b(0,H/2+.10,0,.84,H,.82,wall);
-    b(0,H+.12,0,.95,.075,.94,hill?"#8198a4":"#ae967c");
-    if(h.id%4!==2) b(0,H+.15,0,.96,.35,.96,districtTone[h.district],"gable");
-    else {
-      b(0,H+.18,0,.95,.075,.94,districtTone[h.district]);
-      b(-.17,H+.25,-.13,.34,.1,.28,trim);
+    if(hill){
+      // Split-level villas: an inset glass pavilion cantilevers over the
+      // terrace, so the rich district reads by its silhouette as well as hue.
+      const offset=h.id%2?.082:-.075;
+      b(0,.32,-.03,.88,.49,.76,"#f7f7ee");b(0,.578,0,1.01,.068,.92,"#a5b8bc");
+      b(offset,.79,-.10,.74,.36,.59,"#f6f6ec");
+      b(offset,.80,.204,.66,.27,.021,"#85a5af");
+      for(const x of [-.22,0,.22])b(offset+x,.80,.217,.021,.29,.015,"#dde6de");
+      b(offset+.377,.80,-.10,.019,.27,.48,"#8da9b0");
+      b(offset+.389,.80,-.12,.012,.29,.025,"#d7e1dc");
+      b(offset,.998,-.10,.86,.055,.73,"#f0f2e8");b(offset,1.047,-.10,.89,.058,.76,districtTone.hill);
+      b(0,.636,.34,.97,.054,.24,warm);
+      for(const x of [-.44,.44])b(x,.71,.432,.029,.17,.032,"#8faaa9");
+      b(0,.802,.432,.93,.028,.031,"#adc1be");
+      if(h.id%2===0){b(-.23,1.116,-.26,.33,.086,.25,"#d2d9ce");b(-.23,1.164,-.26,.29,.027,.22,"#acbdad");}
+    }else{
+      b(0,H/2+.10,0,.84,H,.82,wall);b(0,H+.12,0,.95,.075,.94,"#ae967c");
+      const c=["#c69e78",districtTone.near,"#bb997a"][h.id%3];
+      b(0,H+.15,0,.96,.29+(h.id%3)*.07,.96,c,h.id%3===2?"hip":"gable",h.id%3===1?Math.PI/2:0);
+      b(.23,H+.39,-.2,.14,.38,.155,"#cfbba6");b(.23,H+.59,-.2,.175,.051,.185,"#b19b88");
+      // Timber porch with a private curbside mailbox, both inside the lot.
+      b(-.15,.12,.51,.59,.075,.25,warm);b(-.15,.635,.505,.62,.046,.255,"#d3c1a6");
+      for(const x of [-.405,.105])b(x,.378,.587,.035,.49,.038,"#cabda8");
+      b(.369,.225,.477,.04,.24,.04,"#928d7f");
+      b(.369,.39,.477,.145,.127,.16,"#9ca79d");b(.369,.41,.56,.085,.015,.009,"#646d68");
+      b(.442,.436,.482,.016,.075,.020,"#ba7a66");
     }
-    b(.23,H+.40,-.2,.16,.38,.17,"#d2cec3");
-    b(.23,H+.61,-.2,.20,.05,.21,"#afaca3");
     const doorColor = ["#668d87","#8092a7","#bf906c","#9b9280"][h.id%4];
     if(Math.hypot(cx-h.tile.x-.5,cz-h.tile.y-.5)>1.5){
       // Where an address is a crowded junction, the courier delivers to the
@@ -179,14 +217,15 @@ function layout(w: World) {
       locker(.39,.40,.37,.19,.19,.16,doorColor);
       locker(.39,.42,.456,.105,.023,.018,warm);
     }
-    b(-.15,.34,.425,.25,.48,.045,doorColor);
-    b(-.075,.33,.453,.029,.028,.021,"#eee3c3");
-    b(.20,.49,.43,.23,.23,.044,glass); b(.20,.49,.457,.024,.23,.013,warm);
-    b(.20,.36,.46,.29,.04,.10,p.paperHi);
-    for(const z of [-.19,.17]) b(.43,.52,z,.028,.22,.20,glass);
+    const front=hill?.36:.425;
+    b(-.15,.34,front,.25,.46,.043,doorColor);
+    b(-.075,.33,front+.028,.029,.028,.021,"#eee3c3");
+    b(.20,.44,front,.23,.19,.044,glass); b(.20,.44,front+.027,.024,.19,.013,warm);
+    b(.20,.33,front+.03,.29,.04,.10,p.paperHi);
+    if(!hill)for(const z of [-.19,.17]) b(.43,.52,z,.028,.22,.20,glass);
     b(-.15,.075,.54,.37,.12,.23,stone);
     if(hill) for(let j=0;j<3;j++) b(-.15,-.06-j*.075,.57+j*.055,.38,.13,.115,stone);
-    addresses.push({id:h.id,x:cx,y:elevation+base+H+.65,z:cz,district:h.district});
+    addresses.push({id:h.id,x:cx,y:elevation+base+(hill?1.27:H+.65),z:cz,district:h.district});
   }
   // A few deliberately composed two-tile urban lots, not random buildings
   // over every empty cell. Nothing occupies a sim street or destination.
@@ -383,21 +422,22 @@ function layout(w: World) {
       for(let j=0;j<5;j++) b(.43,.112,-.30+j*.15,.16,.009,.073,warm);
     }
   }
-  const sign=new T.Vector3(-.03*depot.sx,1.11,.24*depot.sz).applyAxisAngle(new T.Vector3(0,1,0),depot.spin)
+  const sign=new T.Vector3(-.03*depot.sx,1.09,.277*depot.sz).applyAxisAngle(new T.Vector3(0,1,0),depot.spin)
     .add(new T.Vector3(depot.cx,.075+heightAt(w,depot.cx,depot.cz),depot.cz));
-  return { batches, stack, sign, spin: depot.spin, halos, addresses, plates };
+  return { batches, stack, sign, spin: depot.spin, halos, addresses, plates, hq:{...depot,elevation:heightAt(w,depot.cx,depot.cz)} };
 }
 
-function Parcels({ getState, at, sign, spin }: {getState:()=>SimState; at: V3; sign:V3; spin:number}) {
+function Parcels({ getState, at, sign, spin, width }: {getState:()=>SimState; at: V3; sign:V3; spin:number;width:number}) {
   const pile=useRef<T.Group>(null!), tick=useRef(-1), previousCount=useRef(-1);
   const counter=useMemo(()=>{
-    const canvas=document.createElement("canvas");canvas.width=384;canvas.height=64;
+    const canvas=document.createElement("canvas");canvas.width=768;canvas.height=72;
     const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;
     const c=canvas.getContext("2d")!;
     return {map,update(count:number){
-      c.fillStyle="#3b4949";c.fillRect(0,0,384,64);
-      c.fillStyle="#f3f6e9";c.font="bold 36px monospace";c.textBaseline="middle";
-      c.fillText(`DEPOT / ${String(count).padStart(3,"0")}`,18,33,350);
+      c.fillStyle="#35484a";c.fillRect(0,0,768,72);
+      c.fillStyle="#f3f6e9";c.font="bold 47px Arial, sans-serif";c.textBaseline="middle";
+      c.fillText("GOAL DIGGERS HQ",17,38,476);
+      c.fillStyle="#cadaaf";c.font="bold 33px monospace";c.fillText(`Q / ${String(count).padStart(3,"0")}`,571,38,182);
       map.needsUpdate=true;
     }};
   },[]);
@@ -418,7 +458,7 @@ function Parcels({ getState, at, sign, spin }: {getState:()=>SimState; at: V3; s
       <mesh geometry={box} scale={[.057,.006,.201]} position-y={.092}><meshLambertMaterial color="#eed8ad"/></mesh>
     </group>)}
   </group>
-    <mesh position={sign} rotation-y={spin}><planeGeometry args={[1.16,.185]}/><meshBasicMaterial map={counter.map}/></mesh>
+    <mesh position={sign} rotation-y={spin}><planeGeometry args={[width,.231]}/><meshBasicMaterial map={counter.map}/></mesh>
   </>;
 }
 
@@ -427,7 +467,8 @@ export default function Town({ world, getState, portal }: { world: World; getSta
   return <group>
     {(Object.keys(city.batches) as Shape[]).map(s=>city.batches[s].length>0&&<Batch key={s} shape={s} parts={city.batches[s]}/>)}
     <Halos items={city.halos}/>
-    <Parcels getState={getState} at={city.stack.toArray()} sign={city.sign.toArray()} spin={city.spin}/>
+    <Parcels getState={getState} at={city.stack.toArray()} sign={city.sign.toArray()} spin={city.spin} width={1.40*city.hq.sx}/>
+    <Headquarters site={city.hq}/>
     {city.plates.map(plate=><DistrictPlate key={plate.district} {...plate}/>)}
     <Orders addresses={city.addresses} getState={getState} portal={portal}/>
   </group>;

@@ -12,6 +12,8 @@ import { RobotContact } from "./Contact";
 import { heightAt } from "./relief";
 import { activityGlyph, DISPLAY_TPS, glyphs } from "./signals";
 import { arrangeGauges, arrangeNotes, type Point } from "./notes";
+import Battery from "./Battery";
+import RobotCard, {type TrackingCard} from "./RobotCard";
 
 const wheel = new T.CylinderGeometry(1,1,1,18).rotateZ(Math.PI/2);
 const orb = new T.SphereGeometry(1,12,8);
@@ -32,6 +34,18 @@ const diceGeom = new RoundedBoxGeometry(.139,.139,.139,2,.024);
 const flagGeom = new RoundedBoxGeometry(.177,.197,.035,2,.018);
 const loopGeom = new T.TorusGeometry(.031,.007,5,12).rotateX(Math.PI/2);
 const flagLine = new T.BoxGeometry(1,1,1);
+const glassesGeom=(()=>{
+  const pieces:T.BufferGeometry[]=[];
+  const bar=(x:number,y:number,w:number,h:number)=>pieces.push(new T.BoxGeometry(w,h,.016).translate(x,y,0));
+  for(const side of [-1,1]){
+    for(const edge of [-.075,.075])bar(side*.106,edge,.184,.017);
+    for(const edge of [-.088,.088])bar(side*.106+edge,0,.017,.154);
+  }
+  bar(0,.025,.049,.014);const g=mergeGeometries(pieces)!;pieces.forEach(v=>v.dispose());return g;
+})();
+const glassesMat=new T.MeshLambertMaterial({color:"#d0dcda"});
+const streakGeom=new T.ConeGeometry(.018,.42,5).rotateX(-Math.PI/2);
+const streakMat=new T.MeshBasicMaterial({color:"#ef947d",transparent:true,opacity:.64,depthWrite:false});
 const specs = {
   sprinter:{ faceY:.458, faceZ:.448, mastY:.595, mastX:.235, mastZ:-.08, cargoY:.55 },
   clerk:{ faceY:.727, faceZ:.350, mastY:.886, mastX:.214, mastZ:-.06, cargoY:.57 },
@@ -71,7 +85,8 @@ function shell(model: RobotModel) {
       add(stripe,"#fff0d2",x,.634,.052);stripe.dispose();
     }
     for(const x of [-.231,.231])rounded(x,.524,-.514,.042,.177,.039,.008,chassis);
-    rounded(0,.621,-.51,.65,.055,.14,.018,tint);
+    rounded(0,.621,-.51,.70,.055,.15,.018,tint);
+    for(const x of [-.332,.332])rounded(x,.632,-.51,.029,.117,.16,.012,tint);
   }else if(model==="clerk"){
     // An upright file cabinet on wheels: a square flat-top cap, pale collar,
     // matching spectacles and a clipped job sheet up on its antenna.
@@ -88,12 +103,9 @@ function shell(model: RobotModel) {
   }
   rounded(0,spec.faceY,spec.faceZ-.055,.59,.30,.105,.068,rubber);
   if(model==="clerk"){
-    for(const side of [-1,1]){
-      const x=side*.106,z=spec.faceZ+.002;
-      for(const edge of [-.068,.068])rounded(x,spec.faceY+edge,z,.178,.012,.012,.003,"#afbcbc");
-      for(const edge of [-.084,.084])rounded(x+edge,spec.faceY,z,.012,.14,.012,.003,"#afbcbc");
-    }
-    rounded(0,spec.faceY+.027,spec.faceZ+.002,.046,.012,.012,.002,"#afbcbc");
+    rounded(-.15,.498,.315,.13,.093,.018,.007,"#f6efde");
+    rounded(-.15,.532,.329,.071,.012,.012,.003,chassis);
+    rounded(-.154,.482,.329,.062,.012,.012,.003,tint);
   }
   rounded(0,.373,-.30,.62,.12,.24,.045,tint);
   rounded(0,.251,.369,.53,.065,.064,.03,"#e8e7db");
@@ -130,7 +142,13 @@ function face(mood:Mood) {
   ctx.lineWidth=7;ctx.lineJoin="round";ctx.lineCap="round";ctx.strokeStyle=ctx.fillStyle="#f0fff1";
   for(const x of [57,135]){
     ctx.beginPath();
-    if(mood==="working"||mood==="tired"){ctx.ellipse(x,44,14,mood==="working"?20:8,0,0,Math.PI*2);ctx.fill();}
+    if(mood==="working"||mood==="tired"){
+      ctx.ellipse(x,44,18,mood==="working"?24:9,0,0,Math.PI*2);ctx.fill();
+      if(mood==="working"){
+        ctx.fillStyle="#405559";ctx.beginPath();ctx.ellipse(x+3,45,6,9,0,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle="#f0fff1";ctx.beginPath();ctx.arc(x+1,40,2.8,0,Math.PI*2);ctx.fill();
+      }
+    }
     else if(mood==="idle"){ctx.moveTo(x-12,46);ctx.quadraticCurveTo(x,57,x+12,46);ctx.stroke();}
     else if(mood==="happy"){ctx.moveTo(x-13,47);ctx.quadraticCurveTo(x,19,x+13,47);ctx.stroke();}
     else if(mood==="fined"){const s=x<90?1:-1;ctx.moveTo(x-8*s,31);ctx.lineTo(x+7*s,44);ctx.lineTo(x-9*s,55);ctx.stroke();}
@@ -143,26 +161,28 @@ function face(mood:Mood) {
   const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;faceCache.set(mood,map);return map;
 }
 
-type Props={getState:()=>SimState;onRobotClick?:(id:number)=>void;portal:RefObject<HTMLElement>;interactive:boolean};
+type Props={getState:()=>SimState;onRobotClick?:(id:number)=>void;portal:RefObject<HTMLElement>;interactive:boolean;selected:number|null;release:()=>void};
 type Overlays={notes:RefObject<Map<number,number>>;offsets:RefObject<Map<number,Point>>};
-function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets}:{initial:Robot}&Overlays&Props) {
+function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,selected,release}:{initial:Robot}&Overlays&Props) {
   const spec=specs[initial.model];
+  const tracking=selected===initial.id,details=useRef<TrackingCard>(null),readoutTick=useRef(-1),point=useMemo(()=>new T.Vector3(),[]);
   const root=useRef<T.Group>(null!),cab=useRef<T.Group>(null!),antenna=useRef<T.Group>(null!),pack=useRef<T.Group>(null!);
   const tag=useRef<T.Mesh>(null!), eyes=useRef<T.MeshBasicMaterial>(null!), light=useRef<T.MeshBasicMaterial>(null!);
   const screen=useRef<T.Mesh>(null!);
+  const spectacles=useRef<T.Mesh>(null),streaks=useRef<T.Group>(null);
   const carton=useRef<T.MeshLambertMaterial>(null!),dust=useRef<T.Group>(null!);
   const card=useRef<HTMLDivElement>(null),label=useRef<HTMLSpanElement>(null);
   const status=useRef<HTMLDivElement>(null),glyph=useRef<SVGPathElement>(null),condition=useRef<HTMLElement>(null);
   const leader=useRef<HTMLElement>(null);
   const travel=useRef({tick:-1,start:0,duration:1/DISPLAY_TPS,fromX:0,fromZ:0,toX:0,toZ:0,heading:0,
     holdStart:-10,holdX:0,holdZ:0,status:""});
-  const acting=useRef({blinkAt:-1,cycle:0,reaction:-10,sign:0,deltaTick:-100,angle:0,velocity:0,driving:false,reduced:false});
+  const acting=useRef({blinkAt:-1,cycle:0,reaction:-10,sign:0,big:false,shift:-10,deltaTick:-100,angle:0,velocity:0,driving:false,reduced:false});
   const hover=useRef(false),cardVisible=useRef(false),prevMood=useRef<Mood|null>(null),prevText=useRef(""),initialized=useRef(false);
   const gl=useThree(s=>s.gl);
   const body=useMemo(()=>shell(initial.model),[initial.model]);
   useEffect(()=>()=>{if(hover.current)gl.domElement.style.removeProperty("cursor");},[gl]);
   useEffect(()=>{acting.current.reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;},[]);
-  useFrame(({clock},dt)=>{
+  useFrame(({clock,camera,size},dt)=>{
     const state=getState(),r=state.robots.find(v=>v.id===initial.id);if(!r)return;
     const elapsed=clock.elapsedTime,t=elapsed+r.id*.7,follow=1-Math.exp(-Math.min(dt,.1)*15);
     const obj=root.current,m=travel.current;
@@ -205,28 +225,39 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets}:{i
     const a=acting.current,live=!a.reduced,fast=r.pace==="sprint"&&moving,driveWave=Math.sin(t*(fast?17:9));
     if(r.lastDeltaTick!==a.deltaTick){
       a.deltaTick=r.lastDeltaTick;
-      if(state.tick-r.lastDeltaTick<=1){a.reaction=elapsed;a.sign=Math.sign(r.lastDelta);}
+      if(state.tick-r.lastDeltaTick<=1){a.reaction=elapsed;a.sign=Math.sign(r.lastDelta);a.big=r.lastDelta>=8;}
     }
-    const since=elapsed-a.reaction,reaction=Math.max(0,1-since/.72);
+    const since=elapsed-a.reaction,reaction=Math.max(0,1-since/(a.big?.88:.72));
     const mood=r.mood==="stranded"?r.mood:reaction&&a.sign!==0?(a.sign>0?"happy":"fined"):r.mood;
     const idle=mood==="idle",gambling=r.model==="gambler";
     const won=live&&a.sign>0?reaction:0,fined=live&&a.sign<0?reaction:0;
     const flop=mood==="stranded"?.55:0,rest=live&&idle?.030*Math.sin(t*1.5):0;
-    cab.current.rotation.z+=( (flop+rest+(live&&moving&&gambling?.065*driveWave:0)+Math.max(-.16,Math.min(.16,delta*.22)))-cab.current.rotation.z)*follow;
+    cab.current.rotation.z+=( (flop+rest+(live&&moving&&gambling?.116*driveWave:0)+Math.max(-.16,Math.min(.16,delta*.22)))-cab.current.rotation.z)*follow;
     cab.current.position.y=flop*.22+(live&&stopped?.11*Math.sin(Math.PI*handoff/.30):0)
       +won*.115*Math.abs(Math.sin(since*Math.PI*2.9))+(live&&moving?.012*Math.abs(driveWave):0);
-    cab.current.position.x=fined*.050*Math.sin(since*49);
+    const spinT=Math.min(1,since/.88);
+    const victory=live&&a.big&&mood!=="stranded"&&spinT<1;
+    cab.current.rotation.y=victory?Math.PI*2*spinT*spinT*(3-2*spinT):0;
+    if(victory)cab.current.position.y+=.28*Math.sin(spinT*Math.PI);
+    cab.current.position.x=fined*.088*Math.sin(since*45);
     cab.current.rotation.x=live&&moving&&r.model==="sprinter"?-.035+.02*driveWave:0;
-    const stretch=live&&fast?.038*driveWave:0;cab.current.scale.set(1-stretch*.45,1+stretch,1-stretch*.60);
     // A damped mast keeps its momentum when a courier goes from rolling to
     // docked. The heavier die oscillates longer than the clerk's job card.
     const driving=!stopped&&r.path.length>0&&r.activity!=="stranded"&&r.activity!=="idle";
-    if(driving!==a.driving){a.velocity+=driving?.95:-1.15;a.driving=driving;}
+    if(driving!==a.driving){a.velocity+=driving?.95:-1.15;a.driving=driving;a.shift=elapsed;}
+    const pulse=Math.min(1,(elapsed-a.shift)/.32);
+    const stretch=live?((fast?.045*driveWave:0)+(driving?-.16:.16)*Math.sin(pulse*2*Math.PI)*(1-pulse)):0;
+    cab.current.scale.set(1-stretch*.55,1+stretch,1-stretch*.65);
     const springDt=Math.min(dt,.04),goal=.05+(live&&moving?(fast?.18:.09)+driveWave*.045:0);
     a.velocity+=((goal-a.angle)*(gambling?90:135)-a.velocity*(gambling?7:13))*springDt;
     a.angle+=a.velocity*springDt;
     antenna.current.rotation.x=live?a.angle:.04;
-    antenna.current.rotation.z=live?(fined*.17*Math.sin(since*37)+won*.1*Math.sin(since*20)):0;
+    antenna.current.rotation.z=live?(fined*.17*Math.sin(since*37)+won*.1*Math.sin(since*20)+(gambling&&moving?.14*Math.sin(t*8):0)):0;
+    if(spectacles.current){
+      const cycle=(t+r.id)%4.6,tap=live&&!driving&&cycle<.56?Math.sin(cycle/.56*Math.PI)**2:0;
+      spectacles.current.position.y=spec.faceY+.052*tap;
+      spectacles.current.rotation.z=.14*tap;
+    }
     light.current.color.set(r.mood==="stranded"?(Math.sin(t*8)>0?p.loss:"#6d4741"):p[r.model]);
     if(prevMood.current!==mood){eyes.current.map=face(mood);eyes.current.needsUpdate=true;prevMood.current=mood;}
     if(a.blinkAt<0)a.blinkAt=elapsed+blinkGap(state.seed,r.id,a.cycle)*.65;
@@ -235,7 +266,7 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets}:{i
     screen.current.scale.y=live&&mood!=="stranded"&&blinkTime>=0&&blinkTime<=.17
       ?1-.92*Math.sin(blinkTime/.17*Math.PI):1;
     const peek=r.path[1],gaze=peek&&moving?Math.sin(Math.atan2(peek.y-r.pos.y,peek.x-r.pos.x)-heading):0;
-    screen.current.position.x+=((live?-.029*gaze:0)-screen.current.position.x)*follow;
+    screen.current.position.x+=((live?-.046*gaze:0)-screen.current.position.x)*follow;
     pack.current.visible=r.carrying!==null;
     if(pack.current.visible){
       tag.current.visible=Boolean(parcel?.fragile);carton.current.color.set(parcel?.damaged?p.damaged:p.parcel);
@@ -247,6 +278,14 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets}:{i
       const age=(t*2.6+i*.34)%1;v.position.set((i-1)*.085,.09+age*.15,-.44-age*.43);
       v.scale.setScalar(.051*Math.sin(age*Math.PI));
     });
+    if(streaks.current){
+      streaks.current.visible=live&&moving;
+      if(live&&moving)streaks.current.children.forEach((v,i)=>{
+        const phase=(t*(fast?4:2.5)+i*.44)%1;
+        v.position.set((i===0?-.31:.31),.23+i*.07,-.42-phase*.46);
+        v.scale.set(.7,1,(fast?1.3:.75)*Math.sin(phase*Math.PI));
+      });
+    }
     if(status.current&&glyph.current&&condition.current){
       const kind=activityGlyph[r.activity],conditionLabel=parcel?.damaged?"damaged":parcel?.fragile?"fragile":"";
       const key=kind+conditionLabel;
@@ -265,9 +304,14 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets}:{i
         leader.current.style.transform=`rotate(${Math.atan2(y,x)}rad)`;
       }
     }
-    const offset=notes.current.get(r.id),show=offset!==undefined;
+    if(tracking&&details.current){
+      if(readoutTick.current!==state.tick){details.current.refresh(r,parcel);readoutTick.current=state.tick;}
+      point.copy(obj.position).project(camera);
+      details.current.flip((1+point.x)*size.width/2+215>size.width-8);
+    }else readoutTick.current=-1;
+    const offset=selected===null?notes.current.get(r.id):undefined,show=offset!==undefined;
     if(card.current&&label.current){
-      const visible=show||hover.current;
+      const visible=show||(selected===null&&hover.current);
       if(cardVisible.current!==visible){
         // When another unit takes a slot, let the previous two notes finish
         // fading before the replacements appear; never flash a third thought.
@@ -282,12 +326,17 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets}:{i
     }
   });
   return <group ref={root} position={[initial.pos.x,.115,initial.pos.y]}
-    onClick={e=>{if(onRobotClick){e.stopPropagation();onRobotClick(initial.id);}}}
+    onClick={e=>{if(onRobotClick&&e.delta<5){e.stopPropagation();onRobotClick(initial.id);}}}
     onPointerOver={e=>{if(interactive||onRobotClick){e.stopPropagation();hover.current=true;if(onRobotClick)gl.domElement.style.setProperty("cursor","pointer");}}}
     onPointerOut={()=>{hover.current=false;if(onRobotClick)gl.domElement.style.removeProperty("cursor");}}>
     <RobotContact/>
+    {tracking&&<mesh rotation-x={-Math.PI/2} position-y={.023}><ringGeometry args={[.51,.55,40]}/>
+      <meshBasicMaterial color={p[initial.model]} transparent opacity={.78} depthWrite={false}/></mesh>}
     <group ref={cab}>
       <mesh geometry={body} material={shared} castShadow receiveShadow/>
+      <Battery id={initial.id} model={initial.model} getState={getState}/>
+      {initial.model==="clerk"&&<mesh ref={spectacles} geometry={glassesGeom} material={glassesMat}
+        position={[0,spec.faceY,spec.faceZ+.014]}/>}
       <mesh ref={screen} geometry={faceGeom} position={[0,spec.faceY,spec.faceZ+.009]}>
         <meshBasicMaterial ref={eyes} transparent depthWrite={false} toneMapped={false}/>
       </mesh>
@@ -317,17 +366,22 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets}:{i
       </group>
     </group>
     <group ref={dust}>{[0,1,2].map(i=><mesh key={i} geometry={orb} material={dustMat}/>)}</group>
-    <Html portal={portal} position={[0,spec.mastY+.40,0]} zIndexRange={[3,1]}
+    {initial.model==="sprinter"&&<group ref={streaks}>{[0,1].map(i=><mesh key={i} geometry={streakGeom} material={streakMat}/>)}</group>}
+    <Html portal={portal} position={[0,spec.mastY+.40,0]} zIndexRange={tracking?[8,8]:[3,1]}
       style={{pointerEvents:"none",width:0,height:0}}>
       <i ref={leader} aria-hidden="true" style={{position:"absolute",left:0,top:0,width:0,height:1,
         transformOrigin:"left center",background:"#90968c99"}}/>
-      <div ref={status} role="img" style={{position:"absolute",left:"50%",bottom:0,transform:"translateX(-50%)",
+      <div ref={status} role={interactive?"button":"img"} tabIndex={interactive?0:undefined}
+        onClick={e=>{if(interactive){e.stopPropagation();onRobotClick?.(initial.id);}}}
+        onKeyDown={e=>{if(interactive&&(e.key==="Enter"||e.key===" ")){e.preventDefault();onRobotClick?.(initial.id);}}}
+        style={{position:"absolute",left:"50%",bottom:0,transform:"translateX(-50%)",pointerEvents:interactive?"auto":"none",cursor:interactive?"pointer":"default",
         display:"grid",placeItems:"center",width:17,height:17,border:"1px solid #c6c8bf",borderRadius:5,
         background:"#fffef9f5",boxShadow:"0 1px 2px #22221b1c"}}>
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7"
           strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path ref={glyph} d={glyphs[activityGlyph[initial.activity]].d}/></svg>
         <i ref={condition} style={{position:"absolute",right:-2,top:-2,width:6,height:6,border:"1px solid #fff",borderRadius:"100%",display:"none"}}/>
       </div>
+      {tracking&&<RobotCard ref={details} initial={initial} release={release}/>}
       <div ref={card} style={{opacity:0,position:"absolute",left:0,bottom:22,transform:"translateX(-50%)",transition:"opacity 240ms",padding:"6px 9px",width:"max-content",maxWidth:176,
         border:"1px solid #d9d6cd",borderRadius:6,background:"#fffefaee",boxShadow:"0 2px 5px #27282012",
         font:"11px/1.36 var(--font-geist-mono, ui-monospace), monospace",color:p.ink}}>

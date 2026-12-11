@@ -90,7 +90,7 @@ export default function GameStage({
     const d = todayUTC();
     setRunDate(d);
     simRef.current = createSim(dailySeed(d), "running");
-    setSpeed(1);
+    setSpeed(2); // 2× = the 3-minute shift the copy promises; 1× is there for players who want to study it
     setPaused(true); // opening policy is set at 09:00 for free
     setRun((r) => r + 1);
   }, []);
