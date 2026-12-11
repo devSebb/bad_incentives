@@ -123,6 +123,12 @@ export function routes(w: World, house: House): Route[] {
       break;
     }
   }
+  if (ways.every(w => w.kind !== "scenic")) {
+    const northwest = { x: 1, y: 2 }, promenade = { x: 16, y: 15 };
+    ways.push({ kind: "scenic", rough: 0, path: [
+      ...path(w, from, northwest, true), ...path(w, northwest, promenade, true), ...path(w, promenade, to, true),
+    ] });
+  }
   c.routes.set(house.id, ways);
   return ways;
 }

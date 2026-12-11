@@ -18,7 +18,7 @@ export function contactMaterial() {
 }
 export type Halo=[number,number,number,number,number];
 export function Halos({items}:{items:Halo[]}) {
-  const batch=useRef<T.InstancedMesh>(null!),material=useMemo(contactMaterial,[]);
+  const batch=useRef<T.InstancedMesh>(null!),material=useMemo(()=>contactMaterial(),[]);
   useLayoutEffect(()=>{
     const o=new T.Object3D();
     items.forEach(([x,y,z,w,d],i)=>{
@@ -29,6 +29,6 @@ export function Halos({items}:{items:Halo[]}) {
   return <instancedMesh ref={batch} args={[quad,material,items.length]} renderOrder={1}/>;
 }
 export function RobotContact(){
-  const material=useMemo(contactMaterial,[]);
+  const material=useMemo(()=>contactMaterial(),[]);
   return <mesh geometry={quad} material={material} scale={[1.11,1,1.24]} position-y={.009} renderOrder={2}/>;
 }

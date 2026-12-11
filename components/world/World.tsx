@@ -25,9 +25,13 @@ function Camera({n,interactive}:{n:number;interactive:boolean}) {
     const cam=get().camera as T.OrthographicCamera;
     motionOK.current=!window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     cam.zoom=zoom;
+    // Keep the hero's lower-left copy out of the skyline. A portrait viewport
+    // has abundant vertical paper, so move the intact miniature up onto it.
+    if(!interactive)cam.setViewOffset(size.width,size.height,0,size.height*(size.width<size.height?.145:.045),size.width,size.height);
+    else cam.clearViewOffset();
     cam.position.set(center+n*1.6,n*1.48,center+n*1.6);
     cam.lookAt(center,.45,center);cam.updateProjectionMatrix();
-  },[get,zoom,center,n,interactive]);
+  },[get,zoom,center,n,interactive,size.width,size.height]);
   useFrame(({clock,controls,camera:cam})=>{
     if(!interactive){
       const ang=Math.PI/4+(motionOK.current?Math.sin(clock.elapsedTime*.075)*.042:0);
@@ -76,7 +80,7 @@ function Scene({getState,interactive=false,onRobotClick,portal}:Props&{portal:Po
       <planeGeometry args={[800,800]}/><shadowMaterial transparent opacity={.15}/>
     </mesh>
     <Town world={world} getState={getState}/>
-    <Fleet getState={getState} onRobotClick={onRobotClick} portal={portal}/>
+    <Fleet getState={getState} onRobotClick={onRobotClick} portal={portal} interactive={interactive}/>
     <Effects getState={getState}/>
   </>;
 }

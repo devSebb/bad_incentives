@@ -11,9 +11,8 @@ function candidates(s: Engine) {
   const reserved = new Set(s.robots.map(r => r.job));
   const waiting = s.parcels.filter(p => p.state === "waiting" && !reserved.has(p.id));
   if (waiting.length <= 6) return waiting;
-  const byNear = [...waiting].sort((a, b) =>
-    path(s.world, s.world.warehouse, s.world.houses[a.houseId].tile).length -
-    path(s.world, s.world.warehouse, s.world.houses[b.houseId].tile).length);
+  const distances = s.world.houses.map(h => path(s.world, s.world.warehouse, h.tile).length);
+  const byNear = [...waiting].sort((a, b) => distances[a.houseId] - distances[b.houseId]);
   return [...new Set([...byNear.slice(0, 2), ...waiting.slice(0, 2),
     waiting[Math.floor(random(s) * waiting.length)], waiting[Math.floor(random(s) * waiting.length)]])];
 }
@@ -28,8 +27,8 @@ export function decide(s: Engine, r: Driver) {
   const w = s.world, inc = s.incentives, here = tile(r.pos);
   const approach = path(w, here, w.warehouse), chargePath = nearest(w, here, "charger");
   const options = candidates(s);
-  let best = 0, optimisticRate = 0;
-  let choice: Choice = { type: "idle", thought: options.length ? "Everything costs. Parking pays zero." : "No unclaimed jobs. Meter off." };
+  let best = 0, optimisticRate = 0, bestJobRate = -Infinity;
+  let choice: Choice = { type: "idle", thought: "No unclaimed jobs. Meter off." };
   const horizon = r.model === "sprinter" ? 8 : r.model === "clerk" ? 45 : 30;
   for (const p of options) {
     const house = w.houses[p.houseId], toPower = nearest(w, house.tile, "charger").length;
@@ -61,6 +60,7 @@ export function decide(s: Engine, r: Driver) {
       const downtime = r.model === "sprinter" && r.battery > horizon ? 0 :
         Math.min(1, shortfall / 12) * 150;
       const value = (net - downtime * Math.max(r.recentRate, gross / ticks)) / ticks;
+      bestJobRate = Math.max(bestJobRate, value);
       optimisticRate = Math.max(optimisticRate, net / ticks);
       // A multiplicative tie-breaker never converts a losing job into a winner.
       const rate = value * (0.992 + 0.016 * random(s));
@@ -79,6 +79,9 @@ export function decide(s: Engine, r: Driver) {
   const chargeRate = (urgency * Math.max(r.recentRate, optimisticRate) * 150 - travelEnergy * inc.energyFine * pay.energy) /
     (chargePath.length / speed("cruise") + (100 - r.battery) / 2 + 1);
   if (chargeRate > best) choice = { type: "charge", thought: `A tow costs 150 ticks of earnings. Battery: ${Math.ceil(r.battery)}%.` };
+  if (choice.type === "idle" && options.length) choice.thought = bestJobRate < 0
+    ? `Best job: ${display(bestJobRate * 10)} credits/sec. Parking: zero.`
+    : "Best job pays zero. So does the parking space.";
   if (choice.type !== "idle" || r.thought !== choice.thought) {
     r.thought = choice.thought; r.thoughtTick = s.tick;
   }

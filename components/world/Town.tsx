@@ -54,10 +54,10 @@ function layout(w: World) {
   // The address tile is the threshold, not the building footprint. Prefer a
   // ground parcel just behind it so a courier can actually reach the doorstep.
   function lot(x: number, z: number) {
-    const dirs = [[0, -1], [-1, 0], [1, 0], [0, 1]];
+    const dirs = [[0,-1],[-1,0],[1,0],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
     const [dx, dz] = dirs.find(([a,b]) => grid(x+a,z+b) === "ground" && !lots.has(`${x+a},${z+b}`)) ?? [0, 0];
     if (dx || dz) lots.add(`${x+dx},${z+dz}`);
-    const spin = dx || dz ? Math.atan2(-dx, -dz) : 0;
+    const spin = dx || dz ? Math.round(Math.atan2(-dx, -dz)/(Math.PI/2))*Math.PI/2 : 0;
     return { cx: x + .5 + dx * .83, cz: z + .5 + dz * .83, spin };
   }
   // Local fabrication axes: width, up, front. A house can face any street.
@@ -78,7 +78,24 @@ function layout(w: World) {
   }
   add([n/2, -.26, n/2], [n+.12, .37, n+.12], "#e5e4dc");
   add([n/2, -.42, n/2], [n-.04, .13, n-.04], "#cbcfc8");
-  const depot = lot(w.warehouse.x, w.warehouse.y);
+  function depotLot(){
+    // The sim's warehouse address can be a four-way intersection. Find a
+    // whole building plot, rather than hiding the robots inside the building.
+    let nearest=Infinity,site:{cx:number;cz:number;spin:number}|undefined;
+    for(let z=0;z<n-1;z++)for(let x=0;x<n-1;x++){
+      if(![[x,z],[x+1,z],[x,z+1],[x+1,z+1]].every(([a,b])=>grid(a,b)==="ground"))continue;
+      const dx=w.warehouse.x+.5-x-1,dz=w.warehouse.y+.5-z-1;
+      const score=dx*dx+dz*dz+(dx<0?.12:0)+(dz<0?.17:0);
+      if(score>=nearest) continue;
+      nearest=score;const spin=Math.round(Math.atan2(dx,dz)/(Math.PI/2))*Math.PI/2;
+      site={cx:x+1+.26*Math.sin(spin),cz:z+1+.26*Math.cos(spin),spin};
+    }
+    if(!site)return lot(w.warehouse.x,w.warehouse.y);
+    const x=Math.floor(site.cx-.26*Math.sin(site.spin)-.5),z=Math.floor(site.cz-.26*Math.cos(site.spin)-.5);
+    for(let i=0;i<2;i++)for(let j=0;j<2;j++)lots.add(`${x+i},${z+j}`);
+    return site;
+  }
+  const depot=depotLot();
   const shop = bench(depot.cx, depot.cz, depot.spin, .075);
   halo(depot.cx,depot.cz,2.75,2.7);
   shop(0,.08,-.27,1.88,.16,1.75,"#d0ccc1");
@@ -259,24 +276,43 @@ function layout(w: World) {
       for(let j=0;j<5;j++) b(.43,.112,-.30+j*.15,.16,.009,.073,warm);
     }
   }
-  return { batches, stack, spin: depot.spin, halos };
+  const sign=new T.Vector3(-.03,1.11,.24).applyAxisAngle(new T.Vector3(0,1,0),depot.spin)
+    .add(new T.Vector3(depot.cx,.075+heightAt(w,depot.cx,depot.cz),depot.cz));
+  return { batches, stack, sign, spin: depot.spin, halos };
 }
 
-function Parcels({ getState, at, spin }: {getState:()=>SimState; at: V3; spin:number}) {
-  const pile=useRef<T.Group>(null!), tick=useRef(-1);
+function Parcels({ getState, at, sign, spin }: {getState:()=>SimState; at: V3; sign:V3; spin:number}) {
+  const pile=useRef<T.Group>(null!), tick=useRef(-1), previousCount=useRef(-1);
+  const counter=useMemo(()=>{
+    const canvas=document.createElement("canvas");canvas.width=384;canvas.height=64;
+    const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;
+    const c=canvas.getContext("2d")!;
+    return {map,update(count:number){
+      c.fillStyle="#3b4949";c.fillRect(0,0,384,64);
+      c.fillStyle="#f3f6e9";c.font="bold 36px monospace";c.textBaseline="middle";
+      c.fillText(`DEPOT / ${String(count).padStart(3,"0")}`,18,33,350);
+      map.needsUpdate=true;
+    }};
+  },[]);
+  useLayoutEffect(()=>()=>counter.map.dispose(),[counter]);
   useFrame(()=>{
     const state=getState();
     if(tick.current===state.tick) return;
     tick.current=state.tick;
     const count=state.parcels.reduce((n,p)=>n+Number(p.state==="waiting"),0);
     pile.current.children.forEach((obj,i)=>{obj.visible=i<count;});
+    if(count!==previousCount.current){
+      previousCount.current=count;counter.update(count);
+    }
   });
-  return <group ref={pile} position={at} rotation-y={spin}>
+  return <><group ref={pile} position={at} rotation-y={spin}>
     {Array.from({length:12},(_,i)=><group key={i} position={[(i%2)*.225-.10,Math.floor(i/4)*.19+.09,Math.floor(i%4/2)*.21-.11]}>
       <mesh geometry={box} scale={[.22,.18,.20]} castShadow><meshLambertMaterial color={p.parcel}/></mesh>
       <mesh geometry={box} scale={[.057,.006,.201]} position-y={.092}><meshLambertMaterial color="#eed8ad"/></mesh>
     </group>)}
-  </group>;
+  </group>
+    <mesh position={sign} rotation-y={spin}><planeGeometry args={[1.16,.185]}/><meshBasicMaterial map={counter.map}/></mesh>
+  </>;
 }
 
 export default function Town({ world, getState }: { world: World; getState:()=>SimState }) {
@@ -284,6 +320,6 @@ export default function Town({ world, getState }: { world: World; getState:()=>S
   return <group>
     {(Object.keys(city.batches) as Shape[]).map(s=>city.batches[s].length>0&&<Batch key={s} shape={s} parts={city.batches[s]}/>)}
     <Halos items={city.halos}/>
-    <Parcels getState={getState} at={city.stack.toArray()} spin={city.spin}/>
+    <Parcels getState={getState} at={city.stack.toArray()} sign={city.sign.toArray()} spin={city.spin}/>
   </group>;
 }

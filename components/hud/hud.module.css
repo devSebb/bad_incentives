@@ -69,6 +69,10 @@
   display: grid; gap: 10px; max-height: calc(100% - var(--edge) * 2 - 84px); overflow: auto; scrollbar-width: thin; overscroll-behavior: contain;
 }
 .rightRail .card { padding: 14px; }
+/* Chrome fails to composite backdrop-filter on scrollable panels over the WebGL canvas (they render invisible). */
+.console, .rightRail .card { backdrop-filter: none; background: rgb(247 246 242 / 95%); }
+/* Same bug for animated content inside overflow:auto over WebGL: slide the panels in with a non-composited property instead. */
+.console, .rightRail, .rightRail .card, .rightRail .card * { animation: none !important; }
 .events { animation-delay: .15s; }
 .events ol { margin: 9px 0 0; padding: 0; list-style: none; display: grid; gap: 5px; }
 .events li { display: grid; grid-template-columns: 5px 30px 1fr; gap: 5px; align-items: baseline; font-size: 10.5px; line-height: 1.38; }

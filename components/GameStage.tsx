@@ -160,7 +160,7 @@ export default function GameStage({
       )}
       <button
         onClick={exitGame}
-        className="fixed right-4 top-4 z-[61] rounded-full border border-[#DEDBD3] bg-[#F7F6F2]/80 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-[#6E6D72] backdrop-blur transition hover:text-[#17171B]"
+        className="fixed left-[min(232px,calc(100vw-90px))] top-[30px] z-[61] rounded-full border border-[#DEDBD3] bg-[#F7F6F2]/80 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-[#6E6D72] backdrop-blur transition hover:text-[#17171B]"
         aria-label="Leave the shift and return to the story"
       >
         Exit ✕

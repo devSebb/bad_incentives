@@ -10,6 +10,7 @@ import { palette as p } from "@/lib/design";
 import type { Mood, Robot, RobotModel, SimState } from "@/lib/sim/types";
 import { RobotContact } from "./Contact";
 import { heightAt } from "./relief";
+import { canShowThought } from "./visibility";
 
 const wheel = new T.CylinderGeometry(1,1,1,18).rotateZ(Math.PI/2);
 const orb = new T.SphereGeometry(1,12,8);
@@ -53,6 +54,15 @@ function shell(model: RobotModel) {
     add(wheel,"#b9c0ba",s*.389,.165,-.05,.022,.10,.10);
     add(wheel,tint,s*.405,.165,-.05,.021,.055,.055);
     for(let j=0;j<3;j++) rounded(s*.323,.321,-.095-j*.063,.011,.05,.029,.004,chassis);
+    // Model insignia stamped into both cheeks: a speed slash, a clerk's
+    // ruled inventory plate, or dice pips. Visible even when driving away.
+    rounded(s*.337,.54,.06,.014,.135,.16,.005,"#f6f4e8");
+    if(model==="gambler"){
+      for(const o of [-.033,.033])add(orb,chassis,s*.347,.54+o,.06+o,.008,.013,.013);
+    }else{
+      for(let j=0;j<(model==="clerk"?3:2);j++)
+        rounded(s*.348,.506+j*.032,.06+(model==="sprinter"?(j-1)*.027:0),.007,.012,.09,.002,chassis);
+    }
     add(orb,"#fff5c9",s*.238,.295,.379,.038,.027,.016);
   }
   // Rear parcel shelf and pack-retaining lip.
@@ -69,7 +79,7 @@ function face(mood:Mood) {
   ctx.lineWidth=7;ctx.lineJoin="round";ctx.lineCap="round";ctx.strokeStyle=ctx.fillStyle="#f0fff1";
   for(const x of [57,135]){
     ctx.beginPath();
-    if(mood==="working"||mood==="tired"){ctx.ellipse(x,44,9,mood==="working"?14:6,0,0,Math.PI*2);ctx.fill();}
+    if(mood==="working"||mood==="tired"){ctx.ellipse(x,44,12,mood==="working"?17:7,0,0,Math.PI*2);ctx.fill();}
     else if(mood==="idle"){ctx.moveTo(x-11,49);ctx.lineTo(x+11,49);ctx.stroke();}
     else if(mood==="happy"){ctx.moveTo(x-13,47);ctx.quadraticCurveTo(x,19,x+13,47);ctx.stroke();}
     else if(mood==="fined"){const s=x<90?1:-1;ctx.moveTo(x-8*s,31);ctx.lineTo(x+7*s,44);ctx.lineTo(x-9*s,55);ctx.stroke();}
@@ -82,8 +92,8 @@ function face(mood:Mood) {
   const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;faceCache.set(mood,map);return map;
 }
 
-type Props={getState:()=>SimState;onRobotClick?:(id:number)=>void;portal:RefObject<HTMLElement>};
-function Bot({initial,getState,onRobotClick,portal}:{initial:Robot}&Props) {
+type Props={getState:()=>SimState;onRobotClick?:(id:number)=>void;portal:RefObject<HTMLElement>;interactive:boolean};
+function Bot({initial,getState,onRobotClick,portal,interactive}:{initial:Robot}&Props) {
   const root=useRef<T.Group>(null!),cab=useRef<T.Group>(null!),antenna=useRef<T.Group>(null!),pack=useRef<T.Group>(null!);
   const tag=useRef<T.Mesh>(null!), eyes=useRef<T.MeshBasicMaterial>(null!), light=useRef<T.MeshBasicMaterial>(null!);
   const carton=useRef<T.MeshLambertMaterial>(null!),dust=useRef<T.Group>(null!);
@@ -122,13 +132,7 @@ function Bot({initial,getState,onRobotClick,portal}:{initial:Robot}&Props) {
       const age=(t*2.6+i*.34)%1;v.position.set((i-1)*.085,.09+age*.15,-.44-age*.43);
       v.scale.setScalar(.051*Math.sin(age*Math.PI));
     });
-    const age=state.tick-r.thoughtTick;
-    const recent=r.thought&&age>=0&&age<40&&!state.robots.some(other=>other!==r&&other.thought&&
-      (other.thoughtTick>r.thoughtTick||(other.thoughtTick===r.thoughtTick&&other.id<r.id))&&
-      Math.hypot(r.pos.x-other.pos.x,r.pos.y-other.pos.y)<2.8);
-    const rank=recent?state.robots.reduce((n,other)=>n+Number(!!other.thought&&
-      (other.thoughtTick>r.thoughtTick||(other.thoughtTick===r.thoughtTick&&other.id<r.id))),0):3;
-    const show=Boolean(recent&&rank<(size.width<560?1:3));
+    const show=canShowThought(state,r,size.width<560?1:3);
     if(card.current&&label.current){
       card.current.style.opacity=show||hover.current?"1":"0";
       const text=show?r.thought!:"";
@@ -137,7 +141,7 @@ function Bot({initial,getState,onRobotClick,portal}:{initial:Robot}&Props) {
   });
   return <group ref={root} position={[initial.pos.x,.115,initial.pos.y]}
     onClick={e=>{if(onRobotClick){e.stopPropagation();onRobotClick(initial.id);}}}
-    onPointerOver={e=>{if(onRobotClick){e.stopPropagation();hover.current=true;gl.domElement.style.setProperty("cursor","pointer");}}}
+    onPointerOver={e=>{if(interactive||onRobotClick){e.stopPropagation();hover.current=true;if(onRobotClick)gl.domElement.style.setProperty("cursor","pointer");}}}
     onPointerOut={()=>{hover.current=false;if(onRobotClick)gl.domElement.style.removeProperty("cursor");}}>
     <RobotContact/>
     <group ref={cab}>

@@ -44,6 +44,17 @@ describe("the shift clock and deterministic replay", () => {
     expect(s.stats.delivered).toBe(0);
     expect([clockLabel(0), clockLabel(675), clockLabel(SHIFT_TICKS)]).toEqual(["09:00", "12:00", "17:00"]);
   });
+
+  it("does not let robots see company accounts or customer parcel values", () => {
+    const s = createSim(97, "running");
+    const expensive = createSim(97, "running");
+    for (const p of expensive.parcels) p.value *= 100;
+    expensive.ledger.revenue += 1_000_000;
+    for (let t = 0; t < SHIFT_TICKS; t++) { step(s); step(expensive); }
+    expect(expensive.ledger.profit).toBeGreaterThan(s.ledger.profit);
+    expect(expensive.robots).toEqual(s.robots);
+    expect(expensive.stats).toEqual(s.stats);
+  });
 });
 
 describe("incentives change outcomes, not just the event labels", () => {
@@ -60,6 +71,7 @@ describe("incentives change outcomes, not just the event labels", () => {
     expect(doorOnly.stats.lost).toBeGreaterThan(0);
     expect(doorOnly.ledger.lostValue).toBeLessThan(0);
     expect(both.stats.lost).toBeLessThan(doorOnly.stats.lost);
+    expect(both.stats.idleRobotTicks).toBeGreaterThan(doorOnly.stats.idleRobotTicks);
     expect(both.loopholes).toContain("quietQuitting");
   });
 

@@ -211,7 +211,8 @@ export function runShift(seed: number, memos: Memo[]): ShiftResult {
 }
 
 export function clockLabel(tick: number): string {
-  const mins = 9 * 60 + Math.floor(480 * Math.min(1, Math.max(0, tick / SHIFT_TICKS)));
+  const shiftTick = tick > SHIFT_TICKS ? 1 + (tick - 1) % SHIFT_TICKS : Math.max(0, tick);
+  const mins = 9 * 60 + Math.floor(480 * shiftTick / SHIFT_TICKS);
   return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
 }
 

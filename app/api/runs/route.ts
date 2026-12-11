@@ -53,13 +53,14 @@ export async function POST(request: Request) {
 
   const seed = dailySeed(date);
   const result = runShift(seed, memos);
+  const profit = Math.round(result.ledger.profit * 100) / 100;
 
   const { error } = await dbWrite().from("runs").insert({
     shift_date: date,
     seed,
     nickname,
     memos,
-    profit: Math.round(result.ledger.profit * 100) / 100,
+    profit,
     robot_credits: Math.round(result.stats.robotCredits * 100) / 100,
     ledger: result.ledger,
     stats: result.stats,
@@ -74,12 +75,12 @@ export async function POST(request: Request) {
     .from("runs")
     .select("id", { count: "exact", head: true })
     .eq("shift_date", date)
-    .gt("profit", result.ledger.profit);
+    .gt("profit", profit);
   if (rankError) console.error("rank query failed", rankError);
 
   return Response.json({
     rank: rankError ? undefined : (count ?? 0) + 1,
-    profit: result.ledger.profit,
+    profit,
     robotCredits: result.stats.robotCredits,
     loopholes: result.loopholes,
   });
