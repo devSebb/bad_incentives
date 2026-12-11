@@ -18,15 +18,21 @@ const submitSchema = z.object({
   nickname: z
     .string()
     .trim()
-    .min(1)
-    .max(20)
-    .regex(/^[\p{L}\p{N} _.\-!?'’]+$/u, "Letters, numbers and simple punctuation only"),
+    .transform((v) => v.normalize("NFKC"))
+    .pipe(
+      z
+        .string()
+        .min(1)
+        .max(20)
+        .regex(/^[\p{L}\p{N} _.\-!?'’]+$/u, "Letters, numbers and simple punctuation only")
+        .refine((v) => !/[\u115F\u1160\u3164\uFFA0]/.test(v) && /[\p{L}\p{N}]/u.test(v), "Pick a visible name"),
+    ),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   memos: z
     .array(memoSchema)
     .min(1)
     .max(80)
-    .refine((m) => m[0].tick === 0, "First memo must be at tick 0")
+    .refine((m) => m[0]?.tick === 0, "First memo must be at tick 0")
     .refine((m) => m.every((x, i) => i === 0 || x.tick >= m[i - 1].tick), "Memos must be in tick order"),
 });
 
@@ -95,8 +101,8 @@ export async function GET(request: Request) {
   const db = dbRead();
   const cols = "id, nickname, profit, robot_credits, loopholes, memos, created_at";
   const [top, shame, total, loopholes] = await Promise.all([
-    db.from("runs").select(cols).eq("shift_date", date).order("profit", { ascending: false }).limit(10),
-    db.from("runs").select(cols).eq("shift_date", date).lt("profit", 0).order("robot_credits", { ascending: false }).limit(3),
+    db.from("runs").select(cols).eq("shift_date", date).order("profit", { ascending: false }).limit(60),
+    db.from("runs").select(cols).eq("shift_date", date).lt("profit", 0).order("robot_credits", { ascending: false }).limit(30),
     db.from("runs").select("id", { count: "exact", head: true }).eq("shift_date", date),
     db.from("loophole_stats").select("loophole, runs").eq("shift_date", date),
   ]);
@@ -105,8 +111,22 @@ export async function GET(request: Request) {
     console.error("leaderboard query failed", err);
     return Response.json({ error: "Leaderboard unavailable" }, { status: 500 });
   }
+  // One row per nickname (best run), and only the final policy is public — the full memo log would let anyone replay the leader's run.
+  type Row = { nickname: string; memos: unknown[] };
+  const board = <T extends Row>(rows: T[], n: number) => {
+    const seen = new Set<string>();
+    return rows
+      .filter((r) => {
+        const k = r.nickname.toLowerCase();
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      })
+      .slice(0, n)
+      .map((r) => ({ ...r, memos: r.memos.slice(-1) }));
+  };
   return Response.json(
-    { date, seed: dailySeed(date), top: top.data, shame: shame.data, totalRuns: total.count ?? 0, loopholes: loopholes.data },
+    { date, seed: dailySeed(date), top: board(top.data ?? [], 10), shame: board(shame.data ?? [], 3), totalRuns: total.count ?? 0, loopholes: loopholes.data },
     { headers: { "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30" } },
   );
 }
