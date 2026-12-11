@@ -14,12 +14,14 @@ export function dispatchLane(world:World,id:number){
   const spin=warehouseFrame(world)?.spin??0,dx=Math.sin(spin),dz=Math.cos(spin);
   const anchor=world.warehouse,bays=world.docks?.length?world.docks:[anchor];
   const dock=bays[id%bays.length],row=Math.floor(id/bays.length);
-  return {x:anchor.x+.5,z:anchor.y+.5,dx,dz,spin,doorX:dock.x+.5,doorZ:dock.y+.5,bayX:dock.x+.5+dx*row,bayZ:dock.y+.5+dz*row};
+  // Fill the outer line of the apron first, leaving the threshold clear.
+  const delay=(id%bays.length)*.15+(row===0?.95:0);
+  return {x:anchor.x+.5,z:anchor.y+.5,dx,dz,spin,delay,doorX:dock.x+.5,doorZ:dock.y+.5,bayX:dock.x+.5+dx*row,bayZ:dock.y+.5+dz*row};
 }
 // Never move the engine. The short cut between a prewarmed attract robot's
 // dock and its distant real location is made at zero scale, not across lots.
-export function rolloutPose(lane:ReturnType<typeof dispatchLane>,id:number,age:number,live:Vec2){
-  const t=age-id*.22,align=smooth(t/.40),exit=smooth((t-.25)/.84),park=smooth((t-.81)/.69),join=smooth((t-1.5)/.64);
+export function rolloutPose(lane:ReturnType<typeof dispatchLane>,age:number,live:Vec2){
+  const t=age-lane.delay,align=smooth(t/.40),exit=smooth((t-.25)/.84),park=smooth((t-.81)/.69),join=smooth((t-1.5)/.64);
   // Spread out behind the facade, not on the street. Each pair emerges
   // through its own shutter rather than eight bodies sharing one doorway.
   const x=lane.x+(lane.doorX-lane.x)*align-lane.dx*1.24*(1-exit)+(lane.bayX-lane.doorX)*park;

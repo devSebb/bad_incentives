@@ -23,13 +23,13 @@ describe("the physical model", () => {
     expect(beginRollout({phase:"attract",tick:340})).toBe(true);
     for(const r of s.robots){
       const lane=dispatchLane(s.world,r.id);
-      const start=rolloutPose(lane,r.id,0,r.pos);
+      const start=rolloutPose(lane,0,r.pos);
       expect(start.x).toBeCloseTo(s.world.warehouse.x+.5-lane.dx*1.24);
       expect(start.z).toBeCloseTo(s.world.warehouse.y+.5-lane.dz*1.24);
       expect(start.scale).toBe(0);
-      const parked=rolloutPose(lane,r.id,r.id*.22+1.5,r.pos);
+      const parked=rolloutPose(lane,lane.delay+1.5,r.pos);
       expect(parked.x).toBeCloseTo(lane.bayX);expect(parked.z).toBeCloseTo(lane.bayZ);
-      const remote={x:21.5,y:8.5},end=rolloutPose(lane,r.id,ROLLOUT_SECONDS,remote);
+      const remote={x:21.5,y:8.5},end=rolloutPose(lane,ROLLOUT_SECONDS,remote);
       expect([end.x,end.z,end.scale]).toEqual([remote.x,remote.y,1]);
     }
     expect(JSON.stringify(s)).toBe(before);

@@ -189,7 +189,7 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
     const state=getState(),r=state.robots.find(v=>v.id===initial.id);if(!r)return;
     const elapsed=clock.elapsedTime,t=elapsed+r.id*.7,follow=1-Math.exp(-Math.min(dt,.1)*15);
     const obj=root.current,m=travel.current;
-    const intro=rollout.current<ROLLOUT_SECONDS?rolloutPose(lane,r.id,rollout.current,r.pos):null;
+    const intro=rollout.current<ROLLOUT_SECONDS?rolloutPose(lane,rollout.current,r.pos):null;
     if(wasRolling.current&&!intro){
       initialized.current=false;m.tick=-1;obj.scale.setScalar(1);
       if(overlays.current)overlays.current.style.visibility="visible";

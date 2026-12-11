@@ -30,8 +30,9 @@ export function Hero({ onBegin, stage }: { onBegin?: () => void; stage?: ReactNo
       <p className="bi-mono bi-eyebrow"><span aria-hidden="true" className="bi-rule" /> A game about bad incentives</p>
       <h1 id="bi-title">Goal <em>Diggers</em></h1>
       <p className="bi-pitch">You don&apos;t control the robots.<br />You control what they get rewarded for.</p>
-      <div className="bi-actions"><BeginButton onClick={onBegin} /><a href="#how-it-works">How it works <span aria-hidden="true">↓</span></a></div>
-      <p className="bi-live"><span className="bi-signal" aria-hidden="true"><i/><i/><i/></span>8 robots are working right now. Nobody told them what to do.</p>
+      <p className="bi-goal">Set the rewards. Watch eight robots exploit them. Run the most profitable shift of the day.</p>
+      <div className="bi-actions"><BeginButton onClick={onBegin} /><a href="#how-it-works">How to play <span aria-hidden="true">↓</span></a></div>
+      <p className="bi-live"><span className="bi-signal" aria-hidden="true"><i/><i/><i/></span>8 robots online · About 3 minutes at 2× speed</p>
     </div></div>
   </section>;
 }
