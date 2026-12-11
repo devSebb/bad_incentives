@@ -1,0 +1,104 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { palette } from "@/lib/design";
+import { LEVERS, LOOPHOLES, SHIFT_TICKS, type Incentives, type LoopholeId, type SimEventKind, type SimState } from "@/lib/sim/types";
+import { Board } from "./Board";
+import { Console } from "./Console";
+import { Ledgers } from "./Ledgers";
+import { cash, clock, policyKey, snapshot, type HudSnapshot } from "./model";
+import styles from "./hud.module.css";
+
+export interface HudProps {
+  getState: () => SimState;
+  speed: number;
+  paused: boolean;
+  onSpeed: (s: number) => void;
+  onPause: (p: boolean) => void;
+  onMemo: (inc: Incentives) => void;
+  onRestart: () => void;
+  onSubmit: (nickname: string) => Promise<{ rank?: number; error?: string }>;
+}
+
+const dots: Record<SimEventKind, string> = {
+  pickup: palette.parcel, delivered: palette.profit, deliveredDamaged: palette.loss, smashed: palette.construction,
+  dumped: palette.canalDeep, stranded: palette.loss, charged: palette.charger, memo: palette.ink,
+  loophole: palette.reward, rushStart: palette.gambler, rainStart: palette.canalDeep, rainEnd: palette.canalDeep, shiftEnd: palette.ink,
+};
+const percent = (tick: number) => `${Math.min(100, tick / SHIFT_TICKS * 100)}%`;
+
+function Timeline({ s, speed, paused, onSpeed, onPause }: { s: HudSnapshot } & Pick<HudProps, "speed" | "paused" | "onSpeed" | "onPause">) {
+  return <section className={`${styles.card} ${styles.timeline}`} aria-label="Shift timeline">
+    <div className={styles.clockBox}><span className={styles.overline}>Fig. 4 — Shift clock</span><time>{clock(s.tick)}</time></div>
+    <div className={styles.trackBox}>
+      <div className={styles.track}>
+        <i className={styles.band} style={{ left: percent(675), width: percent(225) }} title="Lunch rush"><span>Lunch rush</span></i>
+        <i className={styles.band} style={{ left: percent(1240), width: percent(260) }} title="Rain"><span>Rain</span></i>
+        <div className={styles.elapsed} style={{ width: percent(s.tick) }} />
+        {s.memoTicks.map((t, i) => <i key={`m${i}`} className={styles.memoPin} style={{ left: percent(t) }} title={`Memo ${i + 1} · ${clock(t)}`} />)}
+        {Object.entries(s.pins).map(([id, t]) => <i key={id} className={styles.discoveryPin} style={{ left: percent(t) }} title={`${LOOPHOLES.find(l => l.id === id)?.name} · ${clock(t)}`} />)}
+        <i className={styles.head} style={{ left: percent(s.tick) }} />
+      </div>
+      <div className={styles.hours}>{["09:00", "11:00", "13:00", "15:00", "17:00"].map(h => <span key={h}>{h}</span>)}</div>
+    </div>
+    <div className={styles.transport}><button className={styles.pause} aria-label={paused ? "Resume shift" : "Pause shift"} aria-pressed={paused} onClick={() => onPause(!paused)}>
+      <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden>{paused ? <path d="M1 1l10 6-10 6z" /> : <path d="M1 1h3.5v12H1zm6.5 0H11v12H7.5z" />}</svg></button>
+      <div className={styles.speeds} role="group" aria-label="Simulation speed">{[1, 3, 8].map(v => <button key={v} aria-label={`${v} times speed`} aria-pressed={speed === v} onClick={() => onSpeed(v)}>{v}×</button>)}</div>
+    </div>
+  </section>;
+}
+
+function ToastQueue({ ids }: { ids: LoopholeId[] }) {
+  const [position, setPosition] = useState(0);
+  const id = ids[position];
+  useEffect(() => {
+    if (!id) return;
+    const timeout = window.setTimeout(() => setPosition(i => i + 1), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [id]);
+  const index = LOOPHOLES.findIndex(l => l.id === id);
+  if (index === -1) return null;
+  const card = LOOPHOLES[index];
+  return <aside key={id} role="status" className={styles.toast}>
+    <div className={styles.statusLine}><span className={styles.overline}>Loophole discovered</span><span className={styles.badge}>№ {String(index + 1).padStart(2, "0")}</span></div>
+    <h3>{card.name}</h3><p>{card.blurb}</p><p className={styles.twin}>Real-world twin: <b>{card.twin}</b></p>
+    <div className={styles.tag}>Loopholes found {position + 1}/{LOOPHOLES.length}</div>
+  </aside>;
+}
+
+export function Hud({ getState, onMemo, onSubmit, onRestart, ...transport }: HudProps) {
+  const [s, setSnapshot] = useState(() => snapshot(getState()));
+  const [open, setOpen] = useState<"policy" | "ledger" | null>(null);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const live = getState();
+      setSnapshot(prev => prev.tick === live.tick && prev.phase === live.phase && prev.seed === live.seed && prev.memoTicks.length === live.memos.length &&
+        LEVERS.every(l => prev.incentives[l.id] === live.incentives[l.id]) ? prev : snapshot(live, prev));
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [getState]);
+  if (s.phase === "attract") return null;
+  return <div className={`${styles.root} font-sans tabular-nums`}>
+    <header className={styles.brand}><span className={styles.brandMark} aria-hidden>gd<span>.</span></span><div><b>Goal Diggers</b><span className={styles.overline}>Dispatch operations</span></div></header>
+    <section className={`${styles.card} ${styles.console}`} data-open={open === "policy"} aria-label="Incentive console">
+      <div className={styles.consoleHead}><div className={styles.overline}>Fig. 2 — Incentives</div><h2>Policy console</h2>
+        <div className={styles.grille} aria-hidden /></div>
+      <Console key={policyKey(s)} active={s.incentives} onMemo={onMemo} />
+    </section>
+    <div className={styles.rightRail} data-open={open === "ledger"}>
+      <section className={`${styles.card} ${styles.events}`} aria-label="Dispatch events"><div className={styles.statusLine}>
+        <div className={styles.overline}>Fig. 1 — Dispatch wire</div><span className={styles.live}>{transport.paused ? "Paused" : "Live"}</span></div>
+        <ol>{s.events.length ? s.events.map(e => <li key={e.id} title={e.text}><i style={{ background: dots[e.kind] }} /><time>{clock(e.tick)}</time><span>{e.text}</span></li>) :
+          <li><i style={{ background: palette.inkLo }} /><time>09:00</time><span>Listening for fleet activity…</span></li>}</ol>
+      </section>
+      <Ledgers s={s} />
+    </div>
+    <div className={styles.mobileTabs}><button aria-expanded={open === "policy"} onClick={() => setOpen(open === "policy" ? null : "policy")}>Policy console <span>{open === "policy" ? "−" : "+"}</span></button>
+      <button aria-expanded={open === "ledger"} onClick={() => setOpen(open === "ledger" ? null : "ledger")}>Ledger <span>{cash(s.ledger.profit)}</span></button></div>
+    <Timeline s={s} {...transport} />
+    {s.phase === "running" && <ToastQueue key={s.seed} ids={s.loopholes} />}
+    {s.phase === "ended" && <Board s={s} onSubmit={onSubmit} onRestart={onRestart} />}
+  </div>;
+}
+
+export default Hud;

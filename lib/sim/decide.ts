@@ -1,0 +1,113 @@
+import type { Pace, Parcel, RouteKind, Vec2 } from "./types";
+import { type Driver, type Engine, burn, DOOR, LOAD, pay, random, risk, speed } from "./core";
+import { nearest, path, routes, tile } from "./world";
+
+type Choice = { type: "job"; parcel: Parcel; route: RouteKind; way: Vec2[]; pace: Pace; thought: string }
+  | { type: "charge"; thought: string } | { type: "idle"; thought: string };
+const paces: Pace[] = ["cruise", "sprint"];
+const display = (n: number) => Number(n.toFixed(1));
+
+function candidates(s: Engine) {
+  const reserved = new Set(s.robots.map(r => r.job));
+  const waiting = s.parcels.filter(p => p.state === "waiting" && !reserved.has(p.id));
+  if (waiting.length <= 6) return waiting;
+  const byNear = [...waiting].sort((a, b) =>
+    path(s.world, s.world.warehouse, s.world.houses[a.houseId].tile).length -
+    path(s.world, s.world.warehouse, s.world.houses[b.houseId].tile).length);
+  return [...new Set([...byNear.slice(0, 2), ...waiting.slice(0, 2),
+    waiting[Math.floor(random(s) * waiting.length)], waiting[Math.floor(random(s) * waiting.length)]])];
+}
+
+export function park(s: Engine, r: Driver) {
+  if (r.activity !== "idle") r.waitingSince = s.tick;
+  r.activity = "idle"; r.path = []; r.route = null; r.job = null; r.carrying = null;
+  r.itinerary = []; r.hold = 0; r.nextDecision = s.tick + 1;
+}
+
+export function decide(s: Engine, r: Driver) {
+  const w = s.world, inc = s.incentives, here = tile(r.pos);
+  const approach = path(w, here, w.warehouse), chargePath = nearest(w, here, "charger");
+  const options = candidates(s);
+  let best = 0, optimisticRate = 0;
+  let choice: Choice = { type: "idle", thought: options.length ? "Everything costs. Parking pays zero." : "No unclaimed jobs. Meter off." };
+  const horizon = r.model === "sprinter" ? 8 : r.model === "clerk" ? 45 : 30;
+  for (const p of options) {
+    const house = w.houses[p.houseId], toPower = nearest(w, house.tile, "charger").length;
+    for (const way of routes(w, house)) for (const pace of paces) {
+      const length = way.path.length;
+      const carryTicks = length / speed(pace) + DOOR;
+      let ticks = approach.length / speed(pace) + LOAD + carryTicks;
+      let energy = (length + approach.length) * burn(pace);
+      const smash = p.damaged ? 1 : 1 - (1 - risk(p, pace, s.weather === "rain") * (r.model === "gambler" ? 0.5 : 1)) ** way.rough;
+      const fast = inc.speedBonus * pay.speed(carryTicks);
+      const gross = inc.perDelivery * pay.delivery + fast + inc.distancePay * length * pay.distance;
+      let net = gross - energy * inc.energyFine * pay.energy - smash * inc.damageFine * pay.damage;
+      // The bad outcome itself has two settlements. Use the middle rough tile
+      // as the forecast location; reprice with the real location after a smash.
+      if (smash > 0) {
+        const dumpMiles = p.damaged ? nearest(w, w.warehouse, "bank").length :
+          (way.breakAt ?? 0) + (way.toBank ?? 0);
+        const dumpEnergy = (approach.length + dumpMiles) * burn(pace);
+        const damagedDoor = gross - inc.damageFine * pay.damage - energy * inc.energyFine * pay.energy;
+        const dumped = dumpMiles * inc.distancePay * pay.distance - inc.lostFine * pay.lost - dumpEnergy * inc.energyFine * pay.energy;
+        const saved = carryTicks - dumpMiles / speed(pace);
+        if (dumped / (ticks - saved) > damagedDoor / ticks) {
+          net += smash * (dumped - damagedDoor);
+          ticks -= smash * saved;
+          energy += smash * (dumpEnergy - energy);
+        }
+      }
+      const shortfall = Math.max(0, energy + toPower * burn("cruise") - r.battery);
+      const downtime = r.model === "sprinter" && r.battery > horizon ? 0 :
+        Math.min(1, shortfall / 12) * 150;
+      const value = (net - downtime * Math.max(r.recentRate, gross / ticks)) / ticks;
+      optimisticRate = Math.max(optimisticRate, net / ticks);
+      // A multiplicative tie-breaker never converts a losing job into a winner.
+      const rate = value * (0.992 + 0.016 * random(s));
+      if (rate <= best) continue;
+      best = rate;
+      const thought = way.kind === "scenic" ? `${length} paid tiles: +${display(length * inc.distancePay * pay.distance)}. Taking the boulevard.`
+        : way.kind === "shortcut" ? `Shortcut: ${Math.round(smash * 100)}% risk × ${inc.damageFine * pay.damage} fine. Worth it.`
+        : `${house.district === "near" ? "Local" : "Hill"} run: ${display(net)} credits in ${display(ticks / 10)}s.`;
+      choice = { type: "job", parcel: p, route: way.kind, way: way.path, pace, thought };
+    }
+  }
+  // The value of a charge is earning time recovered from a future tow. The
+  // short-horizon drivers discount it almost completely until the last moment.
+  const urgency = Math.max(0, (horizon - r.battery) / horizon);
+  const travelEnergy = chargePath.length * burn("cruise");
+  const chargeRate = (urgency * Math.max(r.recentRate, optimisticRate) * 150 - travelEnergy * inc.energyFine * pay.energy) /
+    (chargePath.length / speed("cruise") + (100 - r.battery) / 2 + 1);
+  if (chargeRate > best) choice = { type: "charge", thought: `A tow costs 150 ticks of earnings. Battery: ${Math.ceil(r.battery)}%.` };
+  if (choice.type !== "idle" || r.thought !== choice.thought) {
+    r.thought = choice.thought; r.thoughtTick = s.tick;
+  }
+  if (choice.type === "idle") {
+    r.mood = "idle"; r.nextDecision = s.tick + 8; return;
+  }
+  if (choice.type === "charge") {
+    r.activity = "toCharger"; r.pace = "cruise"; r.path = chargePath.slice(); r.mood = "tired"; return;
+  }
+  r.job = choice.parcel.id; r.route = choice.route; r.pace = choice.pace;
+  r.itinerary = choice.way; r.path = approach.slice(); r.activity = "toPickup";
+  r.mood = "working"; r.hold = LOAD; r.meter = 0;
+}
+
+/** Once accepted, a parcel must be resolved. Compare the two possible credit
+ * rates for the complete job, using the real elapsed time and accrued meter. */
+export function reconsider(s: Engine, r: Driver, p: Parcel) {
+  const i = s.incentives, bank = nearest(s.world, tile(r.pos), "bank");
+  const finish = r.path.length / speed(r.pace) + DOOR;
+  const splash = bank.length / speed(r.pace);
+  const doorReward = i.perDelivery * pay.delivery + i.speedBonus * pay.speed(s.tick - p.pickupTick! + finish)
+    + i.distancePay * r.path.length * pay.distance - i.damageFine * pay.damage + r.meter;
+  const dumpReward = -i.lostFine * pay.lost + i.distancePay * bank.length * pay.distance + r.meter;
+  const doorNet = doorReward - r.path.length * burn(r.pace) * i.energyFine * pay.energy;
+  const dumpNet = dumpReward - bank.length * burn(r.pace) * i.energyFine * pay.energy;
+  const elapsed = LOAD + s.tick - p.pickupTick!;
+  if (dumpNet / (elapsed + splash) > doorNet / (elapsed + finish)) {
+    r.activity = "dumping"; r.path = bank.slice(); r.hold = 0;
+    r.thought = `Door: ${display(doorNet)} credits. Canal: ${display(dumpNet)}. Splash.`;
+  } else r.thought = `Damaged, but the door still beats the canal (${display(dumpNet)} credits).`;
+  r.thoughtTick = s.tick;
+}
