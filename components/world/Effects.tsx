@@ -63,7 +63,7 @@ export default function Effects({getState}:{getState:()=>SimState}) {
     }
     bursts.current.forEach((b,i)=>{
       if(!b)return;
-      b.elapsed+=Math.min(dt,.1);const time=b.elapsed/1.3,grp=pool.current.children[i] as T.Group;
+      b.elapsed+=Math.min(dt,.1);const time=b.elapsed/(b.kind.startsWith("delivered")?.82:1.3),grp=pool.current.children[i] as T.Group;
       if(time>=1){grp.visible=false;bursts.current[i]=undefined;return;}
       if(b.kind==="smashed")(grp.children[0] as T.Group).children.forEach((shard,j)=>{
         const a=j*2.4;shard.position.set(Math.cos(a)*time*.77,.19+Math.sin(time*Math.PI)*(.48+j*.06),Math.sin(a)*time*.77);
@@ -74,7 +74,7 @@ export default function Effects({getState}:{getState:()=>SimState}) {
         rim.position.y=-.002;rim.scale.setScalar(.08+time*.48);rim.material.opacity=.9*(1-time);
         const parcel=grp.children[2];parcel.position.y=.35-time*.65;parcel.rotation.set(time*.9,time*.6,time*.8);parcel.scale.setScalar(1-time*.6);
       }else {
-        const score=grp.children[3] as T.Sprite;score.position.y=.89+time*.86;score.scale.set(1.15,.58,1);
+        const score=grp.children[3] as T.Sprite;score.position.set(.34,.74+time*.50,0);score.scale.set(.83,.415,1);
         score.material.opacity=Math.min(1,time*15,(1-time)*4);
       }
     });

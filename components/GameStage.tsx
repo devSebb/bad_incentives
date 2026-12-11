@@ -11,6 +11,7 @@ import dynamic from "next/dynamic";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Hud from "@/components/hud/Hud";
 import Depot from "@/components/landing/Depot";
+import Legend from "@/components/world/Legend";
 import { createSim, dailySeed, issueMemo, step } from "@/lib/sim";
 import { TICKS_PER_SECOND, type Incentives, type SimState } from "@/lib/sim/types";
 
@@ -175,6 +176,9 @@ export default function GameStage({
         onExit={exitGame}
         date={runDate}
       />
+      <div className="pointer-events-none fixed bottom-[104px] left-[328px] z-[55] hidden origin-bottom-left scale-90 xl:block">
+        <Legend />
+      </div>
       {atOpening && (
         <div className="pointer-events-none fixed inset-x-0 top-[18%] z-[60] flex justify-center px-4">
           <div className="pointer-events-auto max-w-md rounded-2xl border border-[#DEDBD3] bg-[#F7F6F2]/90 px-6 py-5 text-center shadow-[0_20px_60px_-30px_rgba(23,23,27,0.35)] backdrop-blur">

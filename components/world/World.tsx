@@ -9,6 +9,7 @@ import type { SimState } from "@/lib/sim/types";
 import Fleet from "./Fleet";
 import Town from "./Town";
 import Effects from "./Effects";
+import Routes from "./Routes";
 
 type Props = {
   getState: () => SimState;
@@ -17,9 +18,10 @@ type Props = {
   className?: string;
 };
 
-function Camera({n,interactive}:{n:number;interactive:boolean}) {
+function Camera({n,interactive,game}:{n:number;interactive:boolean;game:boolean}) {
   const {get,size}=useThree(), center=n/2;
-  const zoom=Math.min(size.width/(n*1.49+1.1),size.height/(n*.83+2.65));
+  const rail=game&&size.width>=1000?Math.min(306,Math.max(248,size.width*.205)):0;
+  const zoom=Math.min((size.width-2*rail)/(n*1.49+1.1),size.height/(n*.83+2.65));
   const motionOK=useRef(true);
   useLayoutEffect(()=>{
     const cam=get().camera as T.OrthographicCamera;
@@ -74,12 +76,13 @@ function Scene({getState,interactive=false,onRobotClick,portal}:Props&{portal:Po
   return <>
     <color attach="background" args={[palette.paper]}/>
     <fog attach="fog" args={[palette.paper,world.size*3.7,world.size*6]}/>
-    <Camera n={world.size} interactive={interactive}/>
+    <Camera n={world.size} interactive={interactive} game={interactive&&getState().phase!=="attract"}/>
     <Lighting n={world.size} getState={getState}/>
     <mesh rotation-x={-Math.PI/2} position-y={-.49} receiveShadow>
       <planeGeometry args={[800,800]}/><shadowMaterial transparent opacity={.15}/>
     </mesh>
-    <Town world={world} getState={getState}/>
+    <Town world={world} getState={getState} portal={portal}/>
+    <Routes getState={getState}/>
     <Fleet getState={getState} onRobotClick={onRobotClick} portal={portal} interactive={interactive}/>
     <Effects getState={getState}/>
   </>;

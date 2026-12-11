@@ -6,6 +6,7 @@ import { LEVERS, LOOPHOLES, type LoopholeId } from "@/lib/sim/types";
 import { RobotFace } from "./RobotFace";
 import LeaderboardSlot from "./LeaderboardSlot";
 import { BeginButton, FleetMark } from "./Hero";
+import { DecisionFigure } from "./decision/art";
 import "./landing.css";
 
 const models = [
@@ -85,6 +86,7 @@ export function Sections({ onBegin }: { onBegin?: () => void }) {
         <div className="bi-models">{models.map(m=><div key={m.name}><h3><i style={{background:m.color}}/>{m.name}</h3><p>{m.blurb}</p></div>)}</div>
         <p className="bi-caption">None of them are good or bad. They&apos;re just very, very good at getting paid.</p>
       </Figure>
+      <DecisionFigure />
       <Figure n={4} label="Watch it go wrong">
         <div className="bi-story"><ol className="bi-timeline">{[
           ["09:00","You reward speed. Deliveries double."],

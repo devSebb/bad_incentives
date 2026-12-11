@@ -1,12 +1,15 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as T from "three";
 import { palette as p } from "@/lib/design";
 import type { SimState, World } from "@/lib/sim/types";
 import { Halos, type Halo } from "./Contact";
 import { heightAt } from "./relief";
+import { houseFrame, warehouseFrame } from "./addresses";
+import { Orders, DistrictPlate, type Address, type Plate } from "./OrderBadges";
+import { districtTone } from "./signals";
 
 type V3 = [number, number, number];
 type Shape = "box" | "round" | "cone" | "leaf" | "gable";
@@ -48,17 +51,35 @@ function layout(w: World) {
   const n = w.size, grid = (x: number, z: number) =>
     x < 0 || z < 0 || x >= n || z >= n ? undefined : w.tiles[z * n + x];
   const street = (x: number, z: number) => {
-    const t = grid(x, z); return t && t !== "ground" && t !== "canal";
+    const t = grid(x, z); return t && t !== "ground" && t !== "canal" && !occupied.has(`${x},${z}`);
   };
   const lots = new Set<string>();
+  const addresses:Address[]=[],plates:Plate[]=[];
+  const docks=new Set((w.docks??[]).map(v=>`${v.x},${v.y}`));
+  const occupied=new Set((w.warehouseFootprint??[]).map(v=>`${v.x},${v.y}`));
+  const park=new Set((w.park??[]).map(v=>`${v.x},${v.y}`));
+  for(const h of w.houses)if(h.door)occupied.add(`${h.tile.x},${h.tile.y}`);
+  for(const key of occupied)lots.add(key);
+  for(const key of park)lots.add(key);
   // The address tile is the threshold, not the building footprint. Prefer a
   // ground parcel just behind it so a courier can actually reach the doorstep.
   function lot(x: number, z: number) {
     const dirs = [[0,-1],[-1,0],[1,0],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
-    const [dx, dz] = dirs.find(([a,b]) => grid(x+a,z+b) === "ground" && !lots.has(`${x+a},${z+b}`)) ?? [0, 0];
+    const free=([a,b]:number[])=>{
+      if(grid(x+a,z+b)!=="ground"||lots.has(`${x+a},${z+b}`))return false;
+      const steps=Math.max(Math.abs(a),Math.abs(b));
+      for(let i=1;i<steps;i++){
+        const t=grid(x+Math.round(a*i/steps),z+Math.round(b*i/steps));
+        if(t==="canal"||t==="bridge")return false;
+      }
+      return true;
+    };
+    const nearest=dirs.find(free)??w.tiles.map((_,i)=>[i%w.size-x,Math.floor(i/w.size)-z])
+      .filter(free).sort(([ax,az],[bx,bz])=>ax*ax+az*az-bx*bx-bz*bz)[0];
+    const [dx,dz]=nearest??[0,0];
     if (dx || dz) lots.add(`${x+dx},${z+dz}`);
     const spin = dx || dz ? Math.round(Math.atan2(-dx, -dz)/(Math.PI/2))*Math.PI/2 : 0;
-    return { cx: x + .5 + dx * .83, cz: z + .5 + dz * .83, spin };
+    return { cx: x + .5 + dx, cz: z + .5 + dz, spin };
   }
   // Local fabrication axes: width, up, front. A house can face any street.
   function bench(cx: number, cz: number, spin: number, base = 0, followSlope=false) {
@@ -95,55 +116,77 @@ function layout(w: World) {
     for(let i=0;i<2;i++)for(let j=0;j<2;j++)lots.add(`${x+i},${z+j}`);
     return site;
   }
-  const depot=depotLot();
-  const shop = bench(depot.cx, depot.cz, depot.spin, .075);
-  halo(depot.cx,depot.cz,2.75,2.7);
+  const footprint=warehouseFrame(w);
+  const depot=footprint??{...depotLot(),sx:1,sz:1};
+  const depotBench=bench(depot.cx,depot.cz,depot.spin,.075);
+  function shop(x:number,y:number,z:number,sx:number,sy:number,sz:number,c:string,s:Shape="box"){
+    depotBench(x*depot.sx,y,z*depot.sz,sx*depot.sx,sy,sz*depot.sz,c,s);
+  }
+  halo(depot.cx,depot.cz,2.75*depot.sx,2.7*depot.sz);
   shop(0,.08,-.27,1.88,.16,1.75,"#d0ccc1");
   shop(0,.69,-.38,1.74,1.09,1.22,p.paperHi);
   shop(0,1.25,-.38,1.82,.10,1.34,stone);
   shop(0,1.32,-.38,1.73,.04,1.24,warm);
-  shop(-.21,.50,.25,.9,.75,.06,"#a1a4a0");
-  for(let i=0;i<7;i++) shop(-.21,.19+i*.095,.289,.82,.048,.025,"#d5d6cf");
-  shop(-.21,.93,.40,1.10,.055,.38,"#b1b8b3");
-  shop(.55,.42,.252,.36,.56,.055,"#63746f");
-  shop(.55,.58,.287,.24,.14,.025,"#c3d5ce");
+  const dockXs=footprint&&w.docks?.length?w.docks.map(v=>
+    ((v.x+.5-depot.cx)*Math.cos(depot.spin)-(v.y+.5-depot.cz)*Math.sin(depot.spin))/depot.sx):[-.21];
+  for(const u of dockXs){
+    const width=Math.min(.9,1.46/dockXs.length);
+    shop(u,.50,.25,width,.75,.06,"#9ba59e");
+    for(let i=0;i<7;i++)shop(u,.19+i*.095,.289,width*.91,.048,.025,"#d5d6cf");
+    shop(u,.93,.40,width*1.15,.055,.38,"#abb9b1");
+    shop(u,.16,.35,width*.97,.035,.26,"#e6dcc3");
+  }
+  if(!footprint){shop(.55,.42,.252,.36,.56,.055,"#63746f");shop(.55,.58,.287,.24,.14,.025,"#c3d5ce");}
   for(let i=0;i<4;i++) shop(.885,.85,-.72+i*.23,.032,.26,.18,glass);
   shop(-.44,1.43,-.59,.54,.20,.37,"#bebfb6");
   for(let i=0;i<5;i++) shop(-.64+i*.097,1.539,-.59,.035,.012,.28,"#929891");
   shop(.50,1.43,-.64,.25,.22,.25,trim,"round");
   shop(.50,1.56,-.64,.31,.055,.31,stone,"round");
   // Keep the loading dock clear beside the active shutter.
-  const stack = new T.Vector3(.66,.19,.53).applyAxisAngle(new T.Vector3(0,1,0),depot.spin)
+  const stack = new T.Vector3(.71*depot.sx,.19,.37*depot.sz).applyAxisAngle(new T.Vector3(0,1,0),depot.spin)
     .add(new T.Vector3(depot.cx,.075+heightAt(w,depot.cx,depot.cz),depot.cz));
   for(const h of w.houses) {
-    const {cx, cz, spin} = lot(h.tile.x,h.tile.y);
+    const {cx, cz, spin} = houseFrame(h)??lot(h.tile.x,h.tile.y);
     const hill = h.district === "hill", base = hill ? .36 : .12;
     const elevation=heightAt(w,cx,cz);
     halo(cx,cz,1.7,1.8);
-    const b = bench(cx,cz,spin,base);
+    const mod=h.door ? .84 : 1, setback=h.door ? .07 : 0;
+    const houseBench=bench(cx-setback*Math.sin(spin),cz-setback*Math.cos(spin),spin,base);
+    function b(x:number,y:number,z:number,sx:number,sy:number,sz:number,c:string,s:Shape="box"){
+      houseBench(x*mod,y,z*mod,sx*mod,sy,sz*mod,c,s);
+    }
     if(hill) {
-      add([cx,elevation+.16,cz], [1.32,.25,1.36],stone,"box",spin);
-      add([cx,elevation+.285,cz], [1.20,.15,1.22],"#e3e1d7","box",spin);
+      add([cx,elevation+.16,cz], [1.00,.25,1.00],"#bec9ca","box",spin);
+      add([cx,elevation+.285,cz], [.94,.15,.93],"#d8e0dd","box",spin);
     }
     b(0,.045,0,1.04,.1,1.01,"#cccbbf");
     const H = .68 + (h.id%3)*.1, wall = ["#fcfaf4","#f3f0e7","#fffdf5"][h.id%3];
     b(0,H/2+.10,0,.84,H,.82,wall);
-    b(0,H+.12,0,.95,.075,.94,"#b5b6ae");
-    if(h.id%4!==2) b(0,H+.15,0,.96,.35,.96,["#d8d9cf","#ddd8ce","#cdd1cb"][h.id%3],"gable");
+    b(0,H+.12,0,.95,.075,.94,hill?"#8198a4":"#ae967c");
+    if(h.id%4!==2) b(0,H+.15,0,.96,.35,.96,districtTone[h.district],"gable");
     else {
-      b(0,H+.18,0,.95,.075,.94,"#eeebe2");
+      b(0,H+.18,0,.95,.075,.94,districtTone[h.district]);
       b(-.17,H+.25,-.13,.34,.1,.28,trim);
     }
     b(.23,H+.40,-.2,.16,.38,.17,"#d2cec3");
     b(.23,H+.61,-.2,.20,.05,.21,"#afaca3");
     const doorColor = ["#668d87","#8092a7","#bf906c","#9b9280"][h.id%4];
+    if(Math.hypot(cx-h.tile.x-.5,cz-h.tile.y-.5)>1.5){
+      // Where an address is a crowded junction, the courier delivers to the
+      // kerbside parcel locker rather than passing through a house.
+      const locker=bench(h.tile.x+.5,h.tile.y+.5,0);
+      locker(.39,.22,.37,.047,.23,.047,trim);
+      locker(.39,.40,.37,.19,.19,.16,doorColor);
+      locker(.39,.42,.456,.105,.023,.018,warm);
+    }
     b(-.15,.34,.425,.25,.48,.045,doorColor);
     b(-.075,.33,.453,.029,.028,.021,"#eee3c3");
     b(.20,.49,.43,.23,.23,.044,glass); b(.20,.49,.457,.024,.23,.013,warm);
     b(.20,.36,.46,.29,.04,.10,p.paperHi);
     for(const z of [-.19,.17]) b(.43,.52,z,.028,.22,.20,glass);
     b(-.15,.075,.54,.37,.12,.23,stone);
-    if(hill) for(let j=0;j<3;j++) b(-.15,-.06-j*.075,.65+j*.085,.38,.13,.14,stone);
+    if(hill) for(let j=0;j<3;j++) b(-.15,-.06-j*.075,.57+j*.055,.38,.13,.115,stone);
+    addresses.push({id:h.id,x:cx,y:elevation+base+H+.65,z:cz,district:h.district});
   }
   // A few deliberately composed two-tile urban lots, not random buildings
   // over every empty cell. Nothing occupies a sim street or destination.
@@ -163,7 +206,7 @@ function layout(w: World) {
     for(let j=-1;j<3;j++)for(let i=-1;i<3;i++)lots.add(`${bx+i},${bz+j}`);
     const b=bench(bx+1,bz+1,count%3===1?Math.PI/2:0,.078);
     halo(bx+1,bz+1,2.8,2.7);
-    const style=count++%3;
+    const style=count++;
     b(0,.036,0,2,.072,1.94,"#dedfd8");
     if(style===0){ // Tram hall: the clock, parapet and roof lantern read from above.
       b(0,.40,-.1,1.60,.65,1.13,"#f7f8f2");
@@ -183,7 +226,7 @@ function layout(w: World) {
       b(-.49,.61,.55,.62,.056,.24,"#c9d4ce");
       for(const x of [-.7,-.28])b(x,.34,.65,.032,.5,.032,"#9aa8a3");
       for(let i=0;i<3;i++)b(.18+i*.19,.88,-.16,.09,.08,.41,"#cad4d2");
-    }else if(style===1){ // Corner cooperative with a striped canvas shop awning.
+    }else if(style%3===1){ // Corner cooperative with a striped canvas shop awning.
       b(0,.62,-.19,1.49,1.11,1.10,"#fcfaf6");
       b(0,1.21,-.19,1.60,.095,1.20,"#d5d6d1");
       b(0,1.28,-.19,1.48,.05,1.08,"#f6f4ee");
@@ -196,7 +239,7 @@ function layout(w: World) {
       for(const x of [-.56,.52]){
         b(x,.30,.70,.07,.47,.07,trim,"round");b(x,.56,.70,.33,.055,.33,warm,"round");
       }
-    }else{ // Small printworks with clerestory, loading doors and vent stacks.
+    }else if(style%3===2){ // Small printworks with clerestory, loading doors and vent stacks.
       b(0,.43,-.12,1.62,.70,1.10,"#edece5");b(0,.81,-.12,1.72,.09,1.21,"#c9cdca");
       b(0,.90,-.24,1.19,.19,.54,"#e5e8e0");
       for(let j=0;j<6;j++)b(-.48+j*.19,.92,.042,.13,.09,.024,"#9aacab");
@@ -204,13 +247,67 @@ function layout(w: World) {
       for(const x of [-.48,0,.48]){b(x,.36,.452,.35,.46,.035,"#aeb9b7");
         for(let i=0;i<3;i++)b(x,.24+i*.1,.475,.31,.025,.021,"#dce0d9");}
       for(const x of [-.63,.63]){b(x,.98,-.54,.13,.3,.13,trim,"round");b(x,1.15,-.54,.19,.07,.19,stone,"round");}
+    }else{ // Town waterworks. The riveted tank sits on a bolted square frame.
+      const cx=-.28,cz=-.14;
+      for(const x of [-.30,.30])for(const z of [-.30,.30]){
+        b(cx+x,.15,cz+z,.19,.16,.19,stone);
+        b(cx+x,.69,cz+z,.076,.98,.076,"#a6b1ab");
+      }
+      for(const z of [-.30,.30])for(const y of [.43,1.04])b(cx,y,cz+z,.68,.068,.065,"#c1c8c0");
+      for(const x of [-.30,.30])for(const y of [.43,1.04])b(cx+x,y,cz,.065,.068,.68,"#c1c8c0");
+      b(cx,1.19,cz,1.00,.18,1.0,"#b7c3bf","round");
+      b(cx,1.49,cz,.96,.54,.96,"#e3e9e1","round");
+      for(const y of [1.28,1.54,1.73])b(cx,y,cz,.99,.035,.99,"#c1cdc6","round");
+      b(cx,1.86,cz,1.04,.22,1.04,"#cbd6cd","cone");
+      b(cx,2.00,cz,.12,.075,.12,"#b4beb7","round");
+      b(.56,.29,.18,.54,.44,.59,"#f6f5ee");b(.56,.53,.18,.60,.07,.67,"#b9c2bb");
+      b(.56,.29,.483,.21,.32,.024,"#95aaa0");
+      for(const x of [.27,.39])b(x,.73,.04,.022,1.14,.022,"#7d8e88");
+      for(let i=0;i<7;i++)b(.33,.23+i*.15,.04,.13,.022,.022,"#899b94");
     }
   }
+  for(const district of ["near","hill"] as const){
+    const homes=addresses.filter(a=>a.district===district);if(!homes.length)continue;
+    const cx=homes.reduce((s,a)=>s+a.x,0)/homes.length+.6,cz=homes.reduce((s,a)=>s+a.z,0)/homes.length+2.5;
+    let best=Infinity,site:Plate|undefined;
+    for(let z=1;z<n-1;z++)for(let x=1;x<n-1;x++){
+      if(grid(x,z)!=="ground"||lots.has(`${x},${z}`)||addresses.some(a=>Math.hypot(x+.5-a.x,z+.5-a.z)<2.15))continue;
+      let d=(x+.5-cx)**2+(z+.5-cz)**2;
+      for(const a of addresses){
+        const forward=(a.x-x-.5)+(a.z-z-.5),side=(a.x-x-.5)-(a.z-z-.5);
+        if(forward>0&&forward<4&&Math.abs(side)<2.25)d+=45;
+      }
+      if(d<best){best=d;site={x:x+.5,y:heightAt(w,x+.5,z+.5)+.132,z:z+.5,district};}
+    }
+    if(site){for(const u of [-1,0,1])for(const v of [-1,0,1])lots.add(`${Math.floor(site.x)+u},${Math.floor(site.z)+v}`);plates.push(site);}
+  }
+  const middle=w.park?.length?{
+    x:Math.round(w.park.reduce((s,v)=>s+v.x,0)/w.park.length),
+    z:Math.round(w.park.reduce((s,v)=>s+v.y,0)/w.park.length),
+  }:null;
   for(let z=0;z<n;z++) for(let x=0;x<n;x++){
     const cx=x+.5, cz=z+.5, t=grid(x,z), east=street(x+1,z), south=street(x,z+1);
     const b=bench(cx,cz,0,0,true);
     const rise=heightAt(w,cx,cz);
     if(rise>0)add([cx,rise*.5-.08,cz],[1,rise+.105,1],"#dddcd5");
+    if(occupied.has(`${x},${z}`)){b(0,0,0,1,.15,1,"#eeeDE7");continue;}
+    if(middle&&park.has(`${x},${z}`)){
+      // The engine reserves these exact cells as a no-drive town green.
+      // Low gravel walks, a central oak and two benches keep it open and quiet.
+      b(0,.004,0,1,.15,1,"#d9dfca");
+      if(x===middle.x)b(0,.085,0,.30,.012,1,"#eee9d9");
+      if(z===middle.z)b(0,.086,0,1,.012,.30,"#eee9d9");
+      if(x===middle.x&&z===middle.z){
+        b(0,.125,0,.80,.08,.80,"#c3c9b8","round");
+        b(0,.40,0,.12,.54,.12,"#9f9786","round");
+        b(0,.90,0,.91,.95,.87,"#bcc8ac","leaf");
+        b(.17,.77,.04,.46,.60,.42,"#c7d1b6","leaf",.5);
+      }else if(z===middle.z){
+        for(const a of [-.22,.22])b(a,.19,.34,.065,.18,.20,trim);
+        for(const a of [-.075,.025,.125])b(0,.29,.34+a,.60,.04,.068,"#b8a68b");
+      }
+      continue;
+    }
     if(t==="ground") {
       b(0,0,0,1,.15,1,"#eeeDE7");
       // Inset planting courts: only in empty lots, never in a street or door.
@@ -220,8 +317,13 @@ function layout(w: World) {
         halo(cx,cz,1.08,1.11);
         b(0,.11,0,.65,.07,.66,"#d8d9c9","round");
         b(0,.36,0,.08,.51,.08,"#999784","round");
-        b(0,.68+v*.3,0,.59+v*.3,.79+v*.7,.58+v*.3,"#bdc5ac","leaf",v);
-        b(.13,.64,.07,.35,.46,.37,"#cdd2bd","leaf",1.3);
+        if((x+z)%4===0){
+          b(0,.62,0,.58,.69,.58,"#afbfaf","cone",v);
+          b(0,.91,0,.42,.66,.42,"#c1cdb9","cone",v);
+        }else{
+          b(0,.68+v*.3,0,.59+v*.3,.79+v*.7,.58+v*.3,"#bdc5ac","leaf",v);
+          b(.13,.64,.07,.35,.46,.37,"#cdd2bd","leaf",1.3);
+        }
       } else if(!nearAddress && !lots.has(`${x},${z}`) && x%4===1 && z%4===1) {
         b(0,.10,0,.63,.05,.37,"#d9d8ca");
         for(const a of [-.22,.22]) b(a,.19,0,.06,.17,.21,trim);
@@ -257,7 +359,12 @@ function layout(w: World) {
     const vert=(south||street(x,z-1))&&!(east||street(x-1,z));
     const axis=bench(cx,cz,vert?Math.PI/2:0,0,true);
     b(0,.015,0,1,.18,1,t==="construction"?"#d7cbbb":"#d5d6d1");
-    if(t==="construction"){
+    if(docks.has(`${x},${z}`)){
+      const bay=bench(cx,cz,depot.spin);
+      bay(0,.112,0,.97,.014,.95,"#ded9c9");
+      for(const side of [-.42,.42])bay(side,.126,.04,.037,.009,.73,"#faf6e5");
+      bay(0,.126,-.32,.85,.009,.035,"#fbf8ef");
+    }else if(t==="construction"){
       for(const dx of [-.29,0,.29]) axis(dx,.114,.34,.13,.012,.25,"#e3a664","box",-.46);
       axis(-.34,.134,-.35,.18,.045,.18,"#ab7851");
       axis(-.34,.255,-.35,.14,.22,.14,p.construction,"cone");axis(-.34,.252,-.35,.095,.045,.095,warm,"round");
@@ -276,9 +383,9 @@ function layout(w: World) {
       for(let j=0;j<5;j++) b(.43,.112,-.30+j*.15,.16,.009,.073,warm);
     }
   }
-  const sign=new T.Vector3(-.03,1.11,.24).applyAxisAngle(new T.Vector3(0,1,0),depot.spin)
+  const sign=new T.Vector3(-.03*depot.sx,1.11,.24*depot.sz).applyAxisAngle(new T.Vector3(0,1,0),depot.spin)
     .add(new T.Vector3(depot.cx,.075+heightAt(w,depot.cx,depot.cz),depot.cz));
-  return { batches, stack, sign, spin: depot.spin, halos };
+  return { batches, stack, sign, spin: depot.spin, halos, addresses, plates };
 }
 
 function Parcels({ getState, at, sign, spin }: {getState:()=>SimState; at: V3; sign:V3; spin:number}) {
@@ -315,11 +422,13 @@ function Parcels({ getState, at, sign, spin }: {getState:()=>SimState; at: V3; s
   </>;
 }
 
-export default function Town({ world, getState }: { world: World; getState:()=>SimState }) {
+export default function Town({ world, getState, portal }: { world: World; getState:()=>SimState;portal:RefObject<HTMLElement> }) {
   const city=useMemo(()=>layout(world),[world]);
   return <group>
     {(Object.keys(city.batches) as Shape[]).map(s=>city.batches[s].length>0&&<Batch key={s} shape={s} parts={city.batches[s]}/>)}
     <Halos items={city.halos}/>
     <Parcels getState={getState} at={city.stack.toArray()} sign={city.sign.toArray()} spin={city.spin}/>
+    {city.plates.map(plate=><DistrictPlate key={plate.district} {...plate}/>)}
+    <Orders addresses={city.addresses} getState={getState} portal={portal}/>
   </group>;
 }

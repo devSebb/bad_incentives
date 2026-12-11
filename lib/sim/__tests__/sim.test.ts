@@ -1,9 +1,66 @@
 import { describe, expect, it } from "vitest";
 import { clockLabel, createSim, dailySeed, issueMemo, runShift, step } from "../index";
 import { DEFAULT_INCENTIVES, SHIFT_TICKS, type Incentives, type Memo } from "../types";
+import { centre, kind, routes, tile } from "../world";
 
 const policy = (inc: Partial<Incentives> = {}): Incentives => ({ ...DEFAULT_INCENTIVES, perDelivery: 0, ...inc });
 const measure = (inc: Partial<Incentives>) => runShift(42, [{ tick: 0, incentives: policy(inc) }]);
+
+describe("street-level handoffs", () => {
+  it.each([0, 1, 2, 42])("keeps every route between a loading dock and a curb, seed %i", seed => {
+    const s = createSim(seed, "running"), w = s.world;
+    const roads = ["road", "charger", "bridge", "construction"];
+    expect(w.docks!.length).toBeGreaterThanOrEqual(4);
+    expect(w.warehouseFootprint!.length).toBeGreaterThanOrEqual(4);
+    expect(w.warehouseFootprint!.every(p => kind(w, p) === "warehouse")).toBe(true);
+    expect(w.park!.every(p => kind(w, p) === "ground")).toBe(true);
+    expect(new Set(s.robots.map(r => JSON.stringify(r.pos))).size).toBe(s.robots.length);
+    expect(s.robots.every(r => roads.includes(kind(w, r.pos)))).toBe(true);
+    for (const dock of w.docks!) {
+      expect(kind(w, dock)).toBe("road");
+      for (const h of w.houses) {
+        const door = h.door!;
+        expect(kind(w, h.tile)).toBe("house");
+        expect(kind(w, door)).toBe("road");
+        expect(Math.abs(door.x - h.tile.x) + Math.abs(door.y - h.tile.y)).toBe(1);
+        for (const way of routes(w, h, dock)) {
+          expect(way.path.at(-1)).toEqual(centre(door));
+          expect(way.path.every(p => roads.includes(kind(w, p)))).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("observes real pickups on their assigned docks and real deliveries at the door", () => {
+    const s = createSim(42, "running");
+    const assigned = new Map<number, string>();
+    const docks = new Set(s.world.docks!.map(p => JSON.stringify(centre(p))));
+    const occupied = new Set<string>();
+    let pickups = 0, deliveries = 0, lastEvent = 0;
+    while (s.phase === "running") {
+      for (const p of s.parcels) if (p.state === "waiting") assigned.set(p.id, JSON.stringify(p.pos));
+      step(s);
+      for (const r of s.robots) occupied.add(kind(s.world, tile(r.pos)));
+      for (const e of s.events) if (e.id > lastEvent) {
+        lastEvent = e.id;
+        if (e.kind === "pickup") {
+          pickups++;
+          expect(assigned.get(e.parcelId!)).toBe(JSON.stringify(e.pos));
+          expect(docks.has(JSON.stringify(e.pos))).toBe(true);
+        } else if (e.kind === "delivered" || e.kind === "deliveredDamaged") {
+          deliveries++;
+          const parcel = s.parcels.find(p => p.id === e.parcelId)!;
+          expect(e.pos).toEqual(centre(s.world.houses[parcel.houseId].door!));
+        }
+      }
+    }
+    expect(pickups).toBeGreaterThan(0);
+    expect(deliveries).toBe(s.stats.delivered);
+    expect(occupied).not.toContain("house");
+    expect(occupied).not.toContain("warehouse");
+    expect([...assigned.values()].every(p => docks.has(p))).toBe(true);
+  });
+});
 
 describe("the shift clock and deterministic replay", () => {
   it("replays the exact client ledger, stats, and discoveries, including same-tick memos", () => {

@@ -11,7 +11,7 @@ function candidates(s: Engine) {
   const reserved = new Set(s.robots.map(r => r.job));
   const waiting = s.parcels.filter(p => p.state === "waiting" && !reserved.has(p.id));
   if (waiting.length <= 6) return waiting;
-  const distances = s.world.houses.map(h => path(s.world, s.world.warehouse, h.tile).length);
+  const distances = s.world.houses.map(h => path(s.world, s.world.warehouse, h.door ?? h.tile).length);
   const byNear = [...waiting].sort((a, b) => distances[a.houseId] - distances[b.houseId]);
   return [...new Set([...byNear.slice(0, 2), ...waiting.slice(0, 2),
     waiting[Math.floor(random(s) * waiting.length)], waiting[Math.floor(random(s) * waiting.length)]])];
@@ -25,14 +25,15 @@ export function park(s: Engine, r: Driver) {
 
 export function decide(s: Engine, r: Driver) {
   const w = s.world, inc = s.incentives, here = tile(r.pos);
-  const approach = path(w, here, w.warehouse), chargePath = nearest(w, here, "charger");
+  const chargePath = nearest(w, here, "charger");
   const options = candidates(s);
   let best = 0, optimisticRate = 0, bestJobRate = -Infinity;
   let choice: Choice = { type: "idle", thought: "No unclaimed jobs. Meter off." };
   const horizon = r.model === "sprinter" ? 8 : r.model === "clerk" ? 45 : 30;
   for (const p of options) {
-    const house = w.houses[p.houseId], toPower = nearest(w, house.tile, "charger").length;
-    for (const way of routes(w, house)) for (const pace of paces) {
+    const dock = tile(p.pos), approach = path(w, here, dock);
+    const house = w.houses[p.houseId], toPower = nearest(w, house.door ?? house.tile, "charger").length;
+    for (const way of routes(w, house, dock)) for (const pace of paces) {
       const length = way.path.length;
       const carryTicks = length / speed(pace) + DOOR;
       let ticks = approach.length / speed(pace) + LOAD + carryTicks;
@@ -40,21 +41,22 @@ export function decide(s: Engine, r: Driver) {
       const smash = p.damaged ? 1 : 1 - (1 - risk(p, pace, s.weather === "rain") * (r.model === "gambler" ? 0.5 : 1)) ** way.rough;
       const fast = inc.speedBonus * pay.speed(carryTicks);
       const gross = inc.perDelivery * pay.delivery + fast + inc.distancePay * length * pay.distance;
-      let net = gross - energy * inc.energyFine * pay.energy - smash * inc.damageFine * pay.damage;
+      const intactNet = gross - energy * inc.energyFine * pay.energy;
+      let net = intactNet;
       // The bad outcome itself has two settlements. Use the middle rough tile
       // as the forecast location; reprice with the real location after a smash.
       if (smash > 0) {
-        const dumpMiles = p.damaged ? nearest(w, w.warehouse, "bank").length :
+        const dumpMiles = p.damaged ? nearest(w, dock, "bank").length :
           (way.breakAt ?? 0) + (way.toBank ?? 0);
         const dumpEnergy = (approach.length + dumpMiles) * burn(pace);
-        const damagedDoor = gross - inc.damageFine * pay.damage - energy * inc.energyFine * pay.energy;
+        const damagedDoor = intactNet - inc.damageFine * pay.damage;
         const dumped = dumpMiles * inc.distancePay * pay.distance - inc.lostFine * pay.lost - dumpEnergy * inc.energyFine * pay.energy;
         const saved = carryTicks - dumpMiles / speed(pace);
         if (dumped / (ticks - saved) > damagedDoor / ticks) {
-          net += smash * (dumped - damagedDoor);
+          net = (1 - smash) * intactNet + smash * dumped;
           ticks -= smash * saved;
           energy += smash * (dumpEnergy - energy);
-        }
+        } else net = (1 - smash) * intactNet + smash * damagedDoor;
       }
       const shortfall = Math.max(0, energy + toPower * burn("cruise") - r.battery);
       const downtime = r.model === "sprinter" && r.battery > horizon ? 0 :
@@ -92,7 +94,7 @@ export function decide(s: Engine, r: Driver) {
     r.activity = "toCharger"; r.pace = "cruise"; r.path = chargePath.slice(); r.mood = "tired"; return;
   }
   r.job = choice.parcel.id; r.route = choice.route; r.pace = choice.pace;
-  r.itinerary = choice.way; r.path = approach.slice(); r.activity = "toPickup";
+  r.itinerary = choice.way; r.path = path(w, here, tile(choice.parcel.pos)).slice(); r.activity = "toPickup";
   r.mood = "working"; r.hold = LOAD; r.meter = 0;
 }
 

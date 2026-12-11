@@ -4,38 +4,44 @@ export const centre = ({ x, y }: Vec2): Vec2 => ({ x: x + 0.5, y: y + 0.5 });
 export const tile = ({ x, y }: Vec2): Vec2 => ({ x: Math.floor(x), y: Math.floor(y) });
 export const same = (a: Vec2, b: Vec2) => a.x === b.x && a.y === b.y;
 export const kind = (w: World, p: Vec2) => w.tiles[Math.floor(p.y) * w.size + Math.floor(p.x)];
+export const parcelDock = (w: World, id: number) => w.docks?.[(id - 1) % w.docks.length] ?? w.warehouse;
 
 export function buildWorld(rand: () => number): World {
-  const size = 18;
+  const size = 24;
   const tiles: TileKind[] = Array(size * size).fill("ground");
   const put = (x: number, y: number, t: TileKind = "road") => { tiles[y * size + x] = t; };
   const h = (x: number, end: number, y: number) => { for (; x <= end; x++) put(x, y); };
   const v = (x: number, y: number, end: number) => { for (; y <= end; y++) put(x, y); };
-  const row = rand() < 0.5 ? 9 : 10;
-  const warehouse = { x: 4, y: row };
-  for (const x of [1, 4, 10]) v(x, 2, 15);
-  for (const y of [2, 5, 15]) h(1, 11, y);
-  h(1, 4, row);
-  // The work crew closed a street connecting the depot to the eastern cul-de-sac.
-  for (let x = 5; x <= 8; x++) put(x, row, "construction");
-  h(9, 11, row);
-  put(8, row - 1, "construction");
-  h(8, 10, row - 2);
-  v(11, 2, 15);
-  for (let y = 0; y < size; y++) put(12, y, "canal");
-  for (const y of [row - 1, 15]) { put(12, y, "bridge"); h(13, 16, y); }
-  for (const x of [14, 16]) v(x, 1, 15);
-  h(14, 16, 5);
+  const row = rand() < 0.5 ? 14 : 15;
+  const docks = [3, 4, 5, 6].map(x => ({ x, y: row }));
+  const warehouse = docks[1]; // The public door/anchor is on the apron, not inside the building.
+  const warehouseFootprint = [row - 2, row - 1].flatMap(y => docks.map(({ x }) => ({ x, y })));
+  const park = [4, 5, 6].flatMap(y => [9, 10, 11].map(x => ({ x, y })));
+  for (const x of [2, 7, 13]) v(x, 3, 20);
+  for (const y of [3, 8, 20]) h(2, 13, y);
+  for (const y of [row, row + 1]) h(2, 7, y);
+  for (const p of warehouseFootprint) put(p.x, p.y, "warehouse");
+  // A diagonal roadworks cut across an otherwise uninterrupted city block.
+  for (const [x, dy] of [[8, 0], [9, 0], [9, -1], [10, -1], [10, -2], [11, -2], [12, -2]]) {
+    put(x, row + dy, "construction");
+  }
+  for (let y = 0; y < size; y++) put(16, y, "canal");
+  v(15, 9, 14);
+  for (const y of [10, 20]) { h(13, 15, y); put(16, y, "bridge"); h(17, 22, y); }
+  for (const x of [19, 22]) v(x, 3, 20);
+  for (const y of [3, 7]) h(19, 22, y);
   const jitter = rand() < 0.5 ? 0 : 1;
+  // Building lots are off-street. The last two numbers are the curb stop;
+  // their direction from the lot tells the renderer which facade faces out.
   const houses: House[] = [
-    [1, row - 1], [4, row - 3], [9, row], [10, row + 1], [9, row - 2], [11, row - 1],
-    [14, 3 + jitter], [16, 1], [16, 4 + jitter], [14, 6 + jitter],
-  ].map(([x, y], id) => ({ id, tile: { x, y }, district: id < 6 ? "near" : "hill" }));
+    [1, row - 2, 2, row - 2], [6, 9, 7, 9], [12, row - 4, 13, row - 4],
+    [14, row, 13, row], [12, row + 3, 13, row + 3], [14, 7, 13, 7],
+    [18, 3 + jitter, 19, 3 + jitter], [22, 2, 22, 3], [21, 6 - jitter, 22, 6 - jitter], [18, 8, 19, 8],
+  ].map(([x, y, dx, dy], id) => ({ id, tile: { x, y }, door: { x: dx, y: dy }, district: id < 6 ? "near" : "hill" }));
   for (const house of houses) put(house.tile.x, house.tile.y, "house");
-  const chargers = [{ x: 2, y: row }, { x: 14, y: 2 }];
+  const chargers = [{ x: 2, y: row + 1 }, { x: 19, y: 10 }];
   for (const p of chargers) put(p.x, p.y, "charger");
-  put(warehouse.x, warehouse.y, "warehouse");
-  return { size, tiles, warehouse, houses, chargers };
+  return { size, tiles, warehouse, docks, warehouseFootprint, park, houses, chargers };
 }
 
 interface Route { kind: RouteKind; path: Vec2[]; rough: number; breakAt?: number; toBank?: number }
@@ -48,7 +54,7 @@ interface Cache {
 // Only derived, immutable geometry is cached outside the state. A serialized
 // state can rehydrate on another machine without serializing the BFS trees.
 const caches = new WeakMap<World, Cache>();
-const walkable = (t: TileKind) => t !== "ground" && t !== "canal";
+const walkable = (t: TileKind) => t === "road" || t === "charger" || t === "bridge" || t === "construction";
 const dirs = [[1, 0], [0, -1], [0, 1], [-1, 0]];
 function cache(w: World) {
   let c = caches.get(w);
@@ -70,6 +76,7 @@ export function path(w: World, from: Vec2, to: Vec2, safe = false): Vec2[] {
   const key = `${start}:${end}:${+safe}`;
   const c = cache(w), known = c.paths.get(key);
   if (known) return known;
+  if (!walkable(w.tiles[start]) || !walkable(w.tiles[end])) throw new Error(`Off-street endpoint: ${key}`);
   const prev = new Int16Array(n * n).fill(-1), queue = [start];
   prev[start] = start;
   for (let h = 0; h < queue.length && prev[end] === -1; h++) {
@@ -103,10 +110,11 @@ export function nearest(w: World, from: Vec2, purpose: "bank" | "charger"): Vec2
   return best;
 }
 
-export function routes(w: World, house: House): Route[] {
-  const c = cache(w), known = c.routes.get(house.id);
+export function routes(w: World, house: House, from = w.warehouse): Route[] {
+  const key = (from.y * w.size + from.x) * w.houses.length + house.id;
+  const c = cache(w), known = c.routes.get(key);
   if (known) return known;
-  const from = w.warehouse, to = house.tile;
+  const to = house.door ?? house.tile;
   const direct = path(w, from, to), safe = path(w, from, to, true);
   const ways: Route[] = [{ kind: "safe", path: safe, rough: 0 }];
   if (direct.length < safe.length) {
@@ -116,7 +124,7 @@ export function routes(w: World, house: House): Route[] {
       toBank: nearest(w, tile(direct[midpoint]), "bank").length });
   }
   // One legitimate scenic itinerary, via the quieter south or north boulevard.
-  for (const via of [{ x: 1, y: 15 }, { x: 10, y: 2 }, { x: 16, y: 15 }]) {
+  for (const via of [{ x: 2, y: 20 }, { x: 13, y: 3 }, { x: 22, y: 20 }]) {
     const detour = [...path(w, from, via, true), ...path(w, via, to, true)];
     if (detour.length >= safe.length * 1.4) {
       ways.push({ kind: "scenic", path: detour, rough: 0 });
@@ -124,11 +132,11 @@ export function routes(w: World, house: House): Route[] {
     }
   }
   if (ways.every(w => w.kind !== "scenic")) {
-    const northwest = { x: 1, y: 2 }, promenade = { x: 16, y: 15 };
+    const northwest = { x: 2, y: 3 }, promenade = { x: 22, y: 20 };
     ways.push({ kind: "scenic", rough: 0, path: [
       ...path(w, from, northwest, true), ...path(w, northwest, promenade, true), ...path(w, promenade, to, true),
     ] });
   }
-  c.routes.set(house.id, ways);
+  c.routes.set(key, ways);
   return ways;
 }

@@ -1,6 +1,5 @@
-import { DOOR, LOAD, pay, risk, speed } from "@/lib/sim/core";
-import { LEVERS, MAX_NOTCH, type Parcel } from "@/lib/sim/types";
-import { buildWorld, routes } from "@/lib/sim/world";
+import { DOOR, LOAD, pay, risk, speed } from "../../../lib/sim/core";
+import { LEVERS, MAX_NOTCH, type Parcel } from "../../../lib/sim/types";
 
 export const controls = ["speedBonus", "damageFine", "lostFine"] as const;
 export type Control = typeof controls[number];
@@ -12,28 +11,24 @@ export const labels: Record<Option, string> = {
   safe: "Safe road", shortcut: "Shortcut", canal: "Canal if broken", idle: "Idle",
 };
 
-// One intact, fragile parcel for house 6 in the row-9 layout. A fully charged
-// clerk is at the warehouse, sprinting in rain. Other levers are zero. The
+// One intact, standard parcel for house 6 in the row-14 layout. A fully charged
+// clerk is on the third loading dock, sprinting in rain. Other levers are zero. The
 // scenic road is longer than the safe road and also misses the speed bonus.
 // Compare unjittered expected rates, before decide.ts's random tie-breaker.
-const city = buildWorld(() => 0);
-const house = city.houses[6];
-const ways = routes(city, house);
-const safe = ways.find(r => r.kind === "safe")!;
-const shortcut = ways.find(r => r.kind === "shortcut")!;
+// Only the fixed geometry is mirrored; model.test.ts checks it against routes().
+export const trip = { safe: 29, shortcut: 25, rough: 7, breakAt: 6, toBank: 9 };
 const parcel: Parcel = {
-  id: 1, houseId: house.id, fragile: true, damaged: false, createdTick: 0,
+  id: 3, houseId: 6, fragile: false, damaged: false, createdTick: 0,
   value: 10, deadlineTick: 420, state: "waiting", pickupTick: null, carrierId: null,
-  pos: city.warehouse,
+  pos: { x: 5.5, y: 14.5 },
 };
 const velocity = speed("sprint");
 const carryTicks = (tiles: number) => tiles / velocity + DOOR;
-const safeCarry = carryTicks(safe.path.length);
-const shortcutCarry = carryTicks(shortcut.path.length);
+const safeCarry = carryTicks(trip.safe);
+const shortcutCarry = carryTicks(trip.shortcut);
 const doorTicks = LOAD + shortcutCarry;
-const canalTicks = LOAD + (shortcut.breakAt! + shortcut.toBank!) / velocity;
-export const breakChance = 1 - (1 - risk(parcel, "sprint", true)) ** shortcut.rough;
-export const trip = { safe: safe.path.length, shortcut: shortcut.path.length, rough: shortcut.rough };
+const canalTicks = LOAD + (trip.breakAt + trip.toBank) / velocity;
+export const breakChance = 1 - (1 - risk(parcel, "sprint", true)) ** trip.rough;
 
 export const tour: Settings[] = [
   { speedBonus: MAX_NOTCH, damageFine: 0, lostFine: 0 },

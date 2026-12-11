@@ -2,18 +2,18 @@ import { ROBOT_NAMES } from "../design";
 import { DEFAULT_INCENTIVES, SHIFT_TICKS, type Incentives, type Memo, type Parcel, type Phase, type ShiftResult, type SimState } from "./types";
 import { type Driver, type Engine, DOOR, LOAD, burn, discover, event, pay, profit, random, risk, settle, spawn, speed } from "./core";
 import { decide, park, reconsider } from "./decide";
-import { buildWorld, centre, kind } from "./world";
+import { buildWorld, centre, kind, parcelDock } from "./world";
 
 export function createSim(seed: number, phase: Phase = "attract", incentives: Incentives = DEFAULT_INCENTIVES): SimState {
   const streams = { rngState: seed >>> 0, orderRng: (seed ^ 0x85ebca6b) >>> 0 };
   const world = buildWorld(() => random(streams));
-  const row = world.warehouse.y;
-  const bays = [[1, row], [2, row], [3, row], [4, row], [4, row - 1], [4, row + 1], [4, row - 2], [4, row + 2]];
+  const docks = world.docks!;
+  const bays = [...docks, ...docks.map(({ x, y }) => ({ x, y: y + 1 }))];
   const s: Engine = {
     ...streams, seed, phase, tick: 0, world, rush: false, weather: "clear",
     robots: ROBOT_NAMES.map((name, id) => ({
       id, name, model: id < 3 ? "sprinter" : id < 6 ? "clerk" : "gambler",
-      pos: centre({ x: bays[id][0], y: bays[id][1] }), heading: 0, activity: "idle", carrying: null, battery: 88 + id,
+      pos: centre(bays[id]), heading: 0, activity: "idle", carrying: null, battery: 88 + id,
       pace: "cruise", route: null, path: [], credits: 0, lastDelta: 0, lastDeltaTick: -100,
       mood: "idle", thought: null, thoughtTick: -100, hold: 0, job: null, nextDecision: 1, itinerary: [],
       meter: 0, waitingSince: 0, recentRate: 0,
@@ -120,8 +120,8 @@ function update(s: Engine, r: Driver) {
   if (r.activity === "stranded") {
     if (--r.hold > 0) return;
     const p = s.parcels.find(p => p.id === r.carrying);
-    if (p) { p.state = "waiting"; p.carrierId = null; p.pickupTick = null; p.pos = centre(s.world.warehouse); }
-    r.pos = centre(s.world.warehouse); r.battery = 60; park(s, r); return;
+    if (p) { p.state = "waiting"; p.carrierId = null; p.pickupTick = null; p.pos = centre(parcelDock(s.world, p.id)); }
+    r.pos = centre(parcelDock(s.world, r.id + 1)); r.battery = 60; park(s, r); return;
   }
   if (r.activity === "charging") {
     r.battery = Math.min(100, r.battery + 2);

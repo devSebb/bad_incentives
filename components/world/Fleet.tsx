@@ -10,7 +10,8 @@ import { palette as p } from "@/lib/design";
 import type { Mood, Robot, RobotModel, SimState } from "@/lib/sim/types";
 import { RobotContact } from "./Contact";
 import { heightAt } from "./relief";
-import { canShowThought } from "./visibility";
+import { activityGlyph, DISPLAY_TPS, glyphs } from "./signals";
+import { arrangeGauges, arrangeNotes, type Point } from "./notes";
 
 const wheel = new T.CylinderGeometry(1,1,1,18).rotateZ(Math.PI/2);
 const orb = new T.SphereGeometry(1,12,8);
@@ -25,6 +26,21 @@ const tapeMat = new T.MeshLambertMaterial({color:"#f1d9a9"});
 const fragileMat = new T.MeshLambertMaterial({color:p.fragile});
 const faceGeom = new T.PlaneGeometry(.52,.255);
 const dustMat = new T.MeshLambertMaterial({color:"#c6c3b8"});
+const trimMat = new T.MeshLambertMaterial({color:"#52605c"});
+const diceMat = new T.MeshLambertMaterial({color:"#fff6d7"});
+const diceGeom = new RoundedBoxGeometry(.139,.139,.139,2,.024);
+const flagGeom = new RoundedBoxGeometry(.177,.197,.035,2,.018);
+const loopGeom = new T.TorusGeometry(.031,.007,5,12).rotateX(Math.PI/2);
+const flagLine = new T.BoxGeometry(1,1,1);
+const specs = {
+  sprinter:{ faceY:.458, faceZ:.448, mastY:.595, mastX:.235, mastZ:-.08, cargoY:.55 },
+  clerk:{ faceY:.727, faceZ:.350, mastY:.886, mastX:.214, mastZ:-.06, cargoY:.57 },
+  gambler:{ faceY:.542, faceZ:.416, mastY:.745, mastX:.16, mastZ:-.046, cargoY:.54 },
+} as const;
+function blinkGap(seed:number,id:number,cycle:number){
+  const hash=Math.imul(seed^Math.imul(id+1,2654435761)^Math.imul(cycle+1,1597334677),2246822519)>>>0;
+  return 2.55+3.15*(hash/4294967296);
+}
 
 // Bake the chassis, bumper, wheel hubs, treads, roof vents and trim into a
 // single coloured mesh per model; independent motion is reserved for the cab.
@@ -42,26 +58,61 @@ function shell(model: RobotModel) {
   function rounded(x:number,y:number,z:number,w:number,h:number,d:number,r:number,c:string) {
     const g=new RoundedBoxGeometry(w,h,d,2,r); add(g,c,x,y,z); g.dispose();
   }
-  const tint=p[model], rubber="#303535", chassis="#465151";
+  const tint=p[model], rubber="#303535", chassis="#465151",spec=specs[model];
   rounded(0,.23,-.01,.62,.23,.77,.075,chassis);
-  rounded(0,.34,-.055,.65,.25,.69,.095,"#fff9e9");
-  rounded(0,.55,.085,.68,.43,.53,.135,tint);
-  rounded(0,.565,.328,.59,.315,.105,.073,rubber);
+  rounded(0,.32,-.055,.65,.21,.69,.085,"#fff9e9");
+  if(model==="sprinter"){
+    // A low, forward-raked racing shell. Its fin sits behind the cargo,
+    // leaving the cream go-faster stripes visible with or without a parcel.
+    const hood=new RoundedBoxGeometry(.70,.32,.65,3,.105).rotateX(.165);
+    add(hood,tint,0,.465,.075);hood.dispose();
+    for(const x of [-.158,-.079]){
+      const stripe=new RoundedBoxGeometry(.037,.013,.38,1,.004).rotateX(.165);
+      add(stripe,"#fff0d2",x,.634,.052);stripe.dispose();
+    }
+    for(const x of [-.231,.231])rounded(x,.524,-.514,.042,.177,.039,.008,chassis);
+    rounded(0,.621,-.51,.65,.055,.14,.018,tint);
+  }else if(model==="clerk"){
+    // An upright file cabinet on wheels: a square flat-top cap, pale collar,
+    // matching spectacles and a clipped job sheet up on its antenna.
+    rounded(0,.59,.06,.63,.61,.49,.069,tint);
+    rounded(0,.82,.055,.66,.065,.52,.027,"#e2e7e3");
+    rounded(0,.87,.054,.66,.07,.54,.029,tint);
+    rounded(0,.855,.295,.65,.044,.142,.018,"#293f91");
+    for(const x of [-.20,-.10,0])rounded(x,.910,-.018,.045,.011,.16,.003,chassis);
+  }else{
+    // One broad drum wheel carries a domed, slightly top-heavy cab.
+    add(wheel,rubber,0,.222,-.052,.685,.222,.222);
+    add(orb,tint,0,.508,.057,.375,.301,.347);
+    rounded(0,.376,-.015,.68,.067,.59,.028,"#fff0c6");
+  }
+  rounded(0,spec.faceY,spec.faceZ-.055,.59,.30,.105,.068,rubber);
+  if(model==="clerk"){
+    for(const side of [-1,1]){
+      const x=side*.106,z=spec.faceZ+.002;
+      for(const edge of [-.068,.068])rounded(x,spec.faceY+edge,z,.178,.012,.012,.003,"#afbcbc");
+      for(const edge of [-.084,.084])rounded(x+edge,spec.faceY,z,.012,.14,.012,.003,"#afbcbc");
+    }
+    rounded(0,spec.faceY+.027,spec.faceZ+.002,.046,.012,.012,.002,"#afbcbc");
+  }
   rounded(0,.373,-.30,.62,.12,.24,.045,tint);
   rounded(0,.251,.369,.53,.065,.064,.03,"#e8e7db");
   for(const s of [-1,1]){
-    add(wheel,rubber,s*.312,.165,-.05,.14,.165,.165);
-    add(wheel,"#b9c0ba",s*.389,.165,-.05,.022,.10,.10);
-    add(wheel,tint,s*.405,.165,-.05,.021,.055,.055);
+    const drum=model==="gambler",wy=drum?.222:.165,radius=drum?.222:.165;
+    if(!drum)add(wheel,rubber,s*.312,wy,-.05,.14,radius,radius);
+    const hubX=drum?.352:.389;
+    add(wheel,"#b9c0ba",s*hubX,wy,-.05,.022,drum?.133:.10,drum?.133:.10);
+    add(wheel,tint,s*(hubX+.016),wy,-.05,.021,.055,.055);
     for(let j=0;j<3;j++) rounded(s*.323,.321,-.095-j*.063,.011,.05,.029,.004,chassis);
     // Model insignia stamped into both cheeks: a speed slash, a clerk's
     // ruled inventory plate, or dice pips. Visible even when driving away.
-    rounded(s*.337,.54,.06,.014,.135,.16,.005,"#f6f4e8");
+    const cheekX=model==="clerk"?.316:model==="gambler"?.369:.348,cheekY=model==="sprinter"?.47:.54;
+    rounded(s*cheekX,cheekY,.06,.014,.115,.148,.005,"#f6f4e8");
     if(model==="gambler"){
-      for(const o of [-.033,.033])add(orb,chassis,s*.347,.54+o,.06+o,.008,.013,.013);
+      for(const o of [-.029,.029])add(orb,chassis,s*(cheekX+.009),cheekY+o,.06+o,.008,.013,.013);
     }else{
       for(let j=0;j<(model==="clerk"?3:2);j++)
-        rounded(s*.348,.506+j*.032,.06+(model==="sprinter"?(j-1)*.027:0),.007,.012,.09,.002,chassis);
+        rounded(s*(cheekX+.009),cheekY-.031+j*.032,.06+(model==="sprinter"?(j-1)*.027:0),.007,.012,.09,.002,chassis);
     }
     add(orb,"#fff5c9",s*.238,.295,.379,.038,.027,.016);
   }
@@ -79,8 +130,8 @@ function face(mood:Mood) {
   ctx.lineWidth=7;ctx.lineJoin="round";ctx.lineCap="round";ctx.strokeStyle=ctx.fillStyle="#f0fff1";
   for(const x of [57,135]){
     ctx.beginPath();
-    if(mood==="working"||mood==="tired"){ctx.ellipse(x,44,12,mood==="working"?17:7,0,0,Math.PI*2);ctx.fill();}
-    else if(mood==="idle"){ctx.moveTo(x-11,49);ctx.lineTo(x+11,49);ctx.stroke();}
+    if(mood==="working"||mood==="tired"){ctx.ellipse(x,44,14,mood==="working"?20:8,0,0,Math.PI*2);ctx.fill();}
+    else if(mood==="idle"){ctx.moveTo(x-12,46);ctx.quadraticCurveTo(x,57,x+12,46);ctx.stroke();}
     else if(mood==="happy"){ctx.moveTo(x-13,47);ctx.quadraticCurveTo(x,19,x+13,47);ctx.stroke();}
     else if(mood==="fined"){const s=x<90?1:-1;ctx.moveTo(x-8*s,31);ctx.lineTo(x+7*s,44);ctx.lineTo(x-9*s,55);ctx.stroke();}
     else{ctx.moveTo(x-10,31);ctx.lineTo(x+10,53);ctx.moveTo(x+10,31);ctx.lineTo(x-10,53);ctx.stroke();}
@@ -93,49 +144,140 @@ function face(mood:Mood) {
 }
 
 type Props={getState:()=>SimState;onRobotClick?:(id:number)=>void;portal:RefObject<HTMLElement>;interactive:boolean};
-function Bot({initial,getState,onRobotClick,portal,interactive}:{initial:Robot}&Props) {
+type Overlays={notes:RefObject<Map<number,number>>;offsets:RefObject<Map<number,Point>>};
+function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets}:{initial:Robot}&Overlays&Props) {
+  const spec=specs[initial.model];
   const root=useRef<T.Group>(null!),cab=useRef<T.Group>(null!),antenna=useRef<T.Group>(null!),pack=useRef<T.Group>(null!);
   const tag=useRef<T.Mesh>(null!), eyes=useRef<T.MeshBasicMaterial>(null!), light=useRef<T.MeshBasicMaterial>(null!);
+  const screen=useRef<T.Mesh>(null!);
   const carton=useRef<T.MeshLambertMaterial>(null!),dust=useRef<T.Group>(null!);
   const card=useRef<HTMLDivElement>(null),label=useRef<HTMLSpanElement>(null);
-  const hover=useRef(false), prevMood=useRef<Mood|null>(null),prevText=useRef(""), initialized=useRef(false);
+  const status=useRef<HTMLDivElement>(null),glyph=useRef<SVGPathElement>(null),condition=useRef<HTMLElement>(null);
+  const leader=useRef<HTMLElement>(null);
+  const travel=useRef({tick:-1,start:0,duration:1/DISPLAY_TPS,fromX:0,fromZ:0,toX:0,toZ:0,heading:0,
+    holdStart:-10,holdX:0,holdZ:0,status:""});
+  const acting=useRef({blinkAt:-1,cycle:0,reaction:-10,sign:0,deltaTick:-100,angle:0,velocity:0,driving:false,reduced:false});
+  const hover=useRef(false),cardVisible=useRef(false),prevMood=useRef<Mood|null>(null),prevText=useRef(""),initialized=useRef(false);
   const gl=useThree(s=>s.gl);
   const body=useMemo(()=>shell(initial.model),[initial.model]);
   useEffect(()=>()=>{if(hover.current)gl.domElement.style.removeProperty("cursor");},[gl]);
-  useFrame(({clock,size},dt)=>{
+  useEffect(()=>{acting.current.reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;},[]);
+  useFrame(({clock},dt)=>{
     const state=getState(),r=state.robots.find(v=>v.id===initial.id);if(!r)return;
     const elapsed=clock.elapsedTime,t=elapsed+r.id*.7,follow=1-Math.exp(-Math.min(dt,.1)*15);
-    const obj=root.current,spin=Math.PI/2-r.heading;
-    const delta=Math.atan2(Math.sin(spin-obj.rotation.y),Math.cos(spin-obj.rotation.y));
-    const tile=state.world.tiles[Math.floor(r.pos.y)*state.world.size+Math.floor(r.pos.x)];
-    const floor=(tile==="bridge"?.185:.115)+heightAt(state.world,r.pos.x,r.pos.y);
-    if(!initialized.current||Math.hypot(obj.position.x-r.pos.x,obj.position.z-r.pos.y)>3) {
-      obj.position.set(r.pos.x,floor,r.pos.y);obj.rotation.y=spin;initialized.current=true;
-    }else{
-      obj.position.x+=(r.pos.x-obj.position.x)*follow;obj.position.z+=(r.pos.y-obj.position.z)*follow;
-      obj.position.y+=(floor-obj.position.y)*follow;obj.rotation.y+=delta*follow;
+    const obj=root.current,m=travel.current;
+    const parcel=r.carrying===null?undefined:state.parcels.find(v=>v.id===r.carrying);
+    if(m.tick!==state.tick){
+      const observed=elapsed-m.start;
+      if(m.tick>=0&&state.tick>m.tick&&observed>0&&observed<.45)m.duration=T.MathUtils.clamp(observed,.045,.23);
+      for(let i=state.events.length-1;i>=0&&m.tick>=0;i--){
+        const e=state.events[i];if(e.tick<=m.tick)break;
+        if(e.robotId===r.id&&(e.kind==="delivered"||e.kind==="deliveredDamaged")){
+          const pt=e.pos??r.pos;m.holdX=pt.x;m.holdZ=pt.y;m.holdStart=elapsed;break;
+        }
+      }
+      m.tick=state.tick;m.start=elapsed;
+      m.fromX=obj.position.x;m.fromZ=obj.position.z;m.toX=r.pos.x;m.toZ=r.pos.y;m.heading=r.heading;
     }
-    const moving=!["stranded","charging","idle"].includes(r.activity), fast=r.pace==="sprint"&&moving;
-    cab.current.position.y=moving?.018*Math.abs(Math.sin(t*(fast?24:13))):.004*Math.sin(t*3);
-    cab.current.rotation.z+=((r.mood==="stranded"?.25:Math.max(-.16,Math.min(.16,delta*.20)))-cab.current.rotation.z)*follow;
-    antenna.current.rotation.x=.08+Math.sin(t*(fast?18:8))*(moving?.13:.04);
+    const handoff=elapsed-m.holdStart, stopped=handoff>=0&&handoff<.30;
+    const dx=m.toX-m.fromX,dz=m.toZ-m.fromZ,progress=Math.min(1,(elapsed-m.start)/m.duration);
+    const moving=!stopped&&Math.abs(dx)+Math.abs(dz)>.015&&progress<1;
+    if(!initialized.current||Math.hypot(dx,dz)>3||state.tick===0){
+      obj.position.x=m.fromX=m.toX;obj.position.z=m.fromZ=m.toZ;obj.rotation.y=Math.PI/2-r.heading;initialized.current=true;
+    }else if(stopped){
+      obj.position.x=m.holdX;obj.position.z=m.holdZ;
+    }else{
+      // Follow two orthogonal street segments through corners rather than
+      // interpolating diagonally across the corner of a house.
+      const distance=(Math.abs(dx)+Math.abs(dz))*progress;
+      const xLast=Math.abs(Math.cos(m.heading))>.5;
+      const stepX=xLast?Math.max(0,distance-Math.abs(dz)):Math.min(Math.abs(dx),distance);
+      const stepZ=xLast?Math.min(Math.abs(dz),distance):Math.max(0,distance-Math.abs(dx));
+      obj.position.x=m.fromX+stepX*Math.sign(dx);obj.position.z=m.fromZ+stepZ*Math.sign(dz);
+    }
+    const targetHouse=!r.path.length&&r.activity==="delivering"&&parcel?state.world.houses.find(h=>h.id===parcel.houseId):undefined;
+    const heading=targetHouse?.door?Math.atan2(targetHouse.tile.y-targetHouse.door.y,targetHouse.tile.x-targetHouse.door.x):r.heading;
+    const spin=Math.PI/2-heading;
+    const delta=Math.atan2(Math.sin(spin-obj.rotation.y),Math.cos(spin-obj.rotation.y));
+    const tile=state.world.tiles[Math.floor(obj.position.z)*state.world.size+Math.floor(obj.position.x)];
+    obj.position.y=(tile==="bridge"?.185:.115)+heightAt(state.world,obj.position.x,obj.position.z);
+    obj.rotation.y+=delta*follow;
+    const a=acting.current,live=!a.reduced,fast=r.pace==="sprint"&&moving,driveWave=Math.sin(t*(fast?17:9));
+    if(r.lastDeltaTick!==a.deltaTick){
+      a.deltaTick=r.lastDeltaTick;
+      if(state.tick-r.lastDeltaTick<=1){a.reaction=elapsed;a.sign=Math.sign(r.lastDelta);}
+    }
+    const since=elapsed-a.reaction,reaction=Math.max(0,1-since/.72);
+    const mood=r.mood==="stranded"?r.mood:reaction&&a.sign!==0?(a.sign>0?"happy":"fined"):r.mood;
+    const idle=mood==="idle",gambling=r.model==="gambler";
+    const won=live&&a.sign>0?reaction:0,fined=live&&a.sign<0?reaction:0;
+    const flop=mood==="stranded"?.55:0,rest=live&&idle?.030*Math.sin(t*1.5):0;
+    cab.current.rotation.z+=( (flop+rest+(live&&moving&&gambling?.065*driveWave:0)+Math.max(-.16,Math.min(.16,delta*.22)))-cab.current.rotation.z)*follow;
+    cab.current.position.y=flop*.22+(live&&stopped?.11*Math.sin(Math.PI*handoff/.30):0)
+      +won*.115*Math.abs(Math.sin(since*Math.PI*2.9))+(live&&moving?.012*Math.abs(driveWave):0);
+    cab.current.position.x=fined*.050*Math.sin(since*49);
+    cab.current.rotation.x=live&&moving&&r.model==="sprinter"?-.035+.02*driveWave:0;
+    const stretch=live&&fast?.038*driveWave:0;cab.current.scale.set(1-stretch*.45,1+stretch,1-stretch*.60);
+    // A damped mast keeps its momentum when a courier goes from rolling to
+    // docked. The heavier die oscillates longer than the clerk's job card.
+    const driving=!stopped&&r.path.length>0&&r.activity!=="stranded"&&r.activity!=="idle";
+    if(driving!==a.driving){a.velocity+=driving?.95:-1.15;a.driving=driving;}
+    const springDt=Math.min(dt,.04),goal=.05+(live&&moving?(fast?.18:.09)+driveWave*.045:0);
+    a.velocity+=((goal-a.angle)*(gambling?90:135)-a.velocity*(gambling?7:13))*springDt;
+    a.angle+=a.velocity*springDt;
+    antenna.current.rotation.x=live?a.angle:.04;
+    antenna.current.rotation.z=live?(fined*.17*Math.sin(since*37)+won*.1*Math.sin(since*20)):0;
     light.current.color.set(r.mood==="stranded"?(Math.sin(t*8)>0?p.loss:"#6d4741"):p[r.model]);
-    if(prevMood.current!==r.mood){eyes.current.map=face(r.mood);eyes.current.needsUpdate=true;prevMood.current=r.mood;}
+    if(prevMood.current!==mood){eyes.current.map=face(mood);eyes.current.needsUpdate=true;prevMood.current=mood;}
+    if(a.blinkAt<0)a.blinkAt=elapsed+blinkGap(state.seed,r.id,a.cycle)*.65;
+    const blinkTime=elapsed-a.blinkAt;
+    if(blinkTime>.17)a.blinkAt=elapsed+blinkGap(state.seed,r.id,++a.cycle);
+    screen.current.scale.y=live&&mood!=="stranded"&&blinkTime>=0&&blinkTime<=.17
+      ?1-.92*Math.sin(blinkTime/.17*Math.PI):1;
+    const peek=r.path[1],gaze=peek&&moving?Math.sin(Math.atan2(peek.y-r.pos.y,peek.x-r.pos.x)-heading):0;
+    screen.current.position.x+=((live?-.029*gaze:0)-screen.current.position.x)*follow;
     pack.current.visible=r.carrying!==null;
     if(pack.current.visible){
-      const parcel=state.parcels.find(v=>v.id===r.carrying);
       tag.current.visible=Boolean(parcel?.fragile);carton.current.color.set(parcel?.damaged?p.damaged:p.parcel);
-      pack.current.rotation.z=parcel?.damaged?.18:0;pack.current.scale.y=parcel?.damaged?.77:1;
+      pack.current.rotation.z=(parcel?.damaged?.18:0)+(moving&&live?.038*Math.sin(t*(fast?17:10)):0);pack.current.scale.y=parcel?.damaged?.77:1;
+      pack.current.position.y=spec.cargoY+(moving&&live?.013*Math.abs(driveWave):0);
     }
     dust.current.visible=fast;
     if(fast)dust.current.children.forEach((v,i)=>{
       const age=(t*2.6+i*.34)%1;v.position.set((i-1)*.085,.09+age*.15,-.44-age*.43);
       v.scale.setScalar(.051*Math.sin(age*Math.PI));
     });
-    const show=canShowThought(state,r,size.width<560?1:3);
+    if(status.current&&glyph.current&&condition.current){
+      const kind=activityGlyph[r.activity],conditionLabel=parcel?.damaged?"damaged":parcel?.fragile?"fragile":"";
+      const key=kind+conditionLabel;
+      if(key!==m.status){
+        m.status=key;glyph.current.setAttribute("d",glyphs[kind].d);
+        status.current.setAttribute("aria-label",`${r.name}: ${glyphs[kind].label}${conditionLabel?`, ${conditionLabel}`:""}`);
+        status.current.style.color=kind==="stranded"||kind==="dump"||parcel?.damaged?"#b33b35":kind==="charge"?"#22754f":"#364543";
+        condition.current.style.display=kind==="parcel"&&conditionLabel?"block":"none";
+        condition.current.style.background=parcel?.damaged?p.loss:p.fragile;
+      }
+      status.current.style.opacity=kind==="stranded"?String(.68+.32*Math.sin(t*7)):"1";
+      const shift=offsets.current.get(r.id),x=shift?.x??0,y=shift?.y??0;
+      status.current.style.translate=`${x}px ${y}px`;
+      if(leader.current){
+        leader.current.style.width=`${Math.hypot(x,y)}px`;
+        leader.current.style.transform=`rotate(${Math.atan2(y,x)}rad)`;
+      }
+    }
+    const offset=notes.current.get(r.id),show=offset!==undefined;
     if(card.current&&label.current){
-      card.current.style.opacity=show||hover.current?"1":"0";
-      const text=show?r.thought!:"";
+      const visible=show||hover.current;
+      if(cardVisible.current!==visible){
+        // When another unit takes a slot, let the previous two notes finish
+        // fading before the replacements appear; never flash a third thought.
+        card.current.style.transition=live?`opacity 160ms ease ${visible?180:0}ms`:"none";
+        card.current.style.opacity=visible?"1":"0";cardVisible.current=visible;
+      }
+      const shift=offsets.current.get(r.id);
+      card.current.style.marginLeft=`${(offset??0)+(shift?.x??0)}px`;
+      card.current.style.bottom=`${22-(shift?.y??0)}px`;
+      const text=show?r.thought!:hover.current?"":prevText.current;
       if(prevText.current!==text){label.current.textContent=text; prevText.current=text;}
     }
   });
@@ -146,30 +288,77 @@ function Bot({initial,getState,onRobotClick,portal,interactive}:{initial:Robot}&
     <RobotContact/>
     <group ref={cab}>
       <mesh geometry={body} material={shared} castShadow receiveShadow/>
-      <mesh geometry={faceGeom} position={[0,.565,.383]}>
+      <mesh ref={screen} geometry={faceGeom} position={[0,spec.faceY,spec.faceZ+.009]}>
         <meshBasicMaterial ref={eyes} transparent depthWrite={false} toneMapped={false}/>
       </mesh>
-      <group ref={antenna} position={[.224,.7,-.018]}>
+      <group ref={antenna} position={[spec.mastX,spec.mastY,spec.mastZ]}>
         <mesh geometry={rod} scale={[.016,.236,.016]} position-y={.115}><meshLambertMaterial color="#56615f"/></mesh>
-        <mesh geometry={orb} scale={.062} position-y={.25}><meshBasicMaterial ref={light} color={p[initial.model]}/></mesh>
+        {initial.model==="clerk"&&<group position-y={.22} rotation-z={-.12}>
+          <mesh geometry={flagGeom} material={diceMat}/>
+          <mesh geometry={flagLine} material={trimMat} position={[0,.078,.024]} scale={[.079,.027,.015]}/>
+          {[-.034,.004].map(y=><mesh key={y} geometry={flagLine} material={trimMat} position={[-.007,y,.023]} scale={[.104,.012,.012]}/>)}
+        </group>}
+        {initial.model==="gambler"&&<>
+          {[.05,.09,.13,.17].map(y=><mesh key={y} geometry={loopGeom} material={trimMat} position-y={y}/>)}
+          <group position-y={.255} rotation={[.12,.29,-.14]}>
+            <mesh geometry={diceGeom} material={diceMat}/>
+            {[-.032,.032].map(v=><mesh key={v} geometry={orb} material={trimMat} position={[v,v,.070]} scale={[.014,.014,.005]}/>)}
+            <mesh geometry={orb} material={trimMat} position={[.070,0,0]} scale={[.005,.018,.018]}/>
+          </group>
+        </>}
+        <mesh geometry={orb} scale={initial.model==="sprinter"?.060:.027} position-y={initial.model==="sprinter"?.245:.325}>
+          <meshBasicMaterial ref={light} color={p[initial.model]}/>
+        </mesh>
       </group>
-      <group ref={pack} position={[0,.565,-.368]}>
+      <group ref={pack} position={[0,spec.cargoY,-.368]}>
         <mesh geometry={cardboard} castShadow><meshLambertMaterial ref={carton} color={p.parcel}/></mesh>
         <mesh geometry={parcelTape} position-y={.122} material={tapeMat}/>
         <mesh ref={tag} geometry={stickerGeom} position={[.108,.123,.02]} rotation-y={-.2} material={fragileMat}/>
       </group>
     </group>
     <group ref={dust}>{[0,1,2].map(i=><mesh key={i} geometry={orb} material={dustMat}/>)}</group>
-    <Html portal={portal} position={[0,1.08,0]} zIndexRange={[3,1]}
-      style={{pointerEvents:"none",transform:"translate(-50%, -100%)"}}>
-      <div ref={card} style={{opacity:0,transition:"opacity 360ms",padding:"6px 9px",width:"max-content",maxWidth:162,
+    <Html portal={portal} position={[0,spec.mastY+.40,0]} zIndexRange={[3,1]}
+      style={{pointerEvents:"none",width:0,height:0}}>
+      <i ref={leader} aria-hidden="true" style={{position:"absolute",left:0,top:0,width:0,height:1,
+        transformOrigin:"left center",background:"#90968c99"}}/>
+      <div ref={status} role="img" style={{position:"absolute",left:"50%",bottom:0,transform:"translateX(-50%)",
+        display:"grid",placeItems:"center",width:17,height:17,border:"1px solid #c6c8bf",borderRadius:5,
+        background:"#fffef9f5",boxShadow:"0 1px 2px #22221b1c"}}>
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path ref={glyph} d={glyphs[activityGlyph[initial.activity]].d}/></svg>
+        <i ref={condition} style={{position:"absolute",right:-2,top:-2,width:6,height:6,border:"1px solid #fff",borderRadius:"100%",display:"none"}}/>
+      </div>
+      <div ref={card} style={{opacity:0,position:"absolute",left:0,bottom:22,transform:"translateX(-50%)",transition:"opacity 240ms",padding:"6px 9px",width:"max-content",maxWidth:176,
         border:"1px solid #d9d6cd",borderRadius:6,background:"#fffefaee",boxShadow:"0 2px 5px #27282012",
-        font:"10px/1.35 var(--font-geist-mono, ui-monospace), monospace",color:p.ink}}>
+        font:"11px/1.36 var(--font-geist-mono, ui-monospace), monospace",color:p.ink}}>
         <b style={{color:p[initial.model],marginRight:4}}>{initial.name}</b><span ref={label}/>
       </div>
     </Html>
   </group>;
 }
 export default function Fleet(props:Props) {
-  return <>{props.getState().robots.map(r=><Bot key={`${r.id}-${r.model}`} initial={r} {...props}/>)}</>;
+  const notes=useRef(new Map<number,number>()),offsets=useRef(new Map<number,Point>()),tick=useRef(-1),lastZoom=useRef(0);
+  const view=useRef({x:Infinity,z:Infinity,w:0,h:0});
+  const projected=useMemo(()=>new T.Vector3(),[]),scratch=useRef(new Map<number,Point>());
+  useFrame(({camera,size})=>{
+    const state=props.getState(),zoom=(camera as T.OrthographicCamera).zoom;
+    const v=view.current;
+    if(tick.current===state.tick&&lastZoom.current===zoom&&v.w===size.width&&v.h===size.height&&
+      Math.abs(camera.position.x-v.x)+Math.abs(camera.position.z-v.z)<.07)return;
+    tick.current=state.tick;lastZoom.current=zoom;
+    v.x=camera.position.x;v.z=camera.position.z;v.w=size.width;v.h=size.height;
+    const points=scratch.current;points.clear();
+    for(const r of state.robots){
+      projected.set(r.pos.x,heightAt(state.world,r.pos.x,r.pos.y)+.515+specs[r.model].mastY,r.pos.y).project(camera);
+      points.set(r.id,{x:(1+projected.x)*size.width/2,y:(1-projected.y)*size.height/2});
+    }
+    const gauges=arrangeGauges(points,size.width,size.height);
+    offsets.current.clear();
+    for(const [id,gauge] of gauges){
+      const point=points.get(id)!;
+      offsets.current.set(id,{x:gauge.x-point.x,y:gauge.y-point.y});
+    }
+    notes.current=arrangeNotes(state,gauges,size.width,size.height);
+  },-.5);
+  return <>{props.getState().robots.map(r=><Bot key={`${r.id}-${r.model}`} initial={r} notes={notes} offsets={offsets} {...props}/>)}</>;
 }
