@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LOOPHOLES } from "@/lib/sim/types";
 import { Breakdown } from "./Ledgers";
+import { Aligned } from "./Aligned";
+import { Coach } from "./Coach";
+import { filingLine, type Filing } from "./player";
 import Leaderboard from "./Leaderboard";
 import type { HudProps } from "./Hud";
 import { cash, number, shareReceipt, type HudSnapshot } from "./model";
@@ -12,7 +15,7 @@ export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot
   const [name, setName] = useState("");
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const [receipt, setReceipt] = useState<{ rank?: number } | null>(null);
+  const [receipt, setReceipt] = useState<Filing | null>(null);
   const [casebook] = useState(readCasebook);
   const [copyStatus, setCopyStatus] = useState<"ready" | "copied" | "manual">("ready");
   const [manualReceipt, setManualReceipt] = useState("");
@@ -38,13 +41,13 @@ export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot
     submitLocked.current = true;
     setPending(true); setFeedback("");
     try {
-      const { rank, error } = await onSubmit(name.trim());
-      if (error) {
+      const result = await onSubmit(name.trim());
+      if (result.error) {
         submitLocked.current = false;
-        setFeedback(error);
+        setFeedback(result.error);
       } else {
-        setReceipt({ rank });
-        setFeedback(rank != null ? `Filed. You’re #${rank} on the shift board.` : "Filed on the shift board.");
+        setReceipt(result);
+        setFeedback(filingLine(result));
       }
     } catch {
       submitLocked.current = false;
@@ -55,7 +58,8 @@ export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot
     <div className={styles.statusLine}><div className={styles.overline}>Fig. 5 — Board meeting</div><span className={styles.stamp}>Shift closed</span></div>
     <h2 id="board-title" tabIndex={-1} autoFocus>Your robots earned <em><span>{number(s.stats.robotCredits)}</span> credits.</em> Your company {s.ledger.profit >= 0 ? "made" : "lost"} <strong data-loss={s.ledger.profit < 0}><span>{cash(Math.abs(s.ledger.profit))}</span>.</strong></h2>
     <div className={styles.boardVerdict}>
-      {s.boardTarget.hit && <b>Target hit — bonus badge 🏅</b>}
+      <Aligned seed={s.seed} profit={s.ledger.profit} closed />
+      {s.boardTarget.hit && <b>Mid-shift delivery target hit 🏅</b>}
       <p>The leaderboard only counts profit.</p>
     </div>
     <div className={styles.reportGrid}>
@@ -64,6 +68,7 @@ export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot
         {([["Delivered intact", s.stats.deliveredIntact], ["Delivered damaged", s.stats.deliveredDamaged], ["Lost", s.stats.lost], ["Hill district", s.stats.hillDeliveries], ["Near district", s.stats.nearDeliveries]] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{number(value)}</dd></div>)}
       </dl></section>
     </div>
+    <Coach seed={s.seed} memos={s.memos} />
     <div className={styles.statusLine}><h3>Loophole collection</h3><span className={styles.tag}>{s.loopholes.length} / {LOOPHOLES.length} found</span></div>
     <div className={styles.collection}>{LOOPHOLES.map((card, i) => {
       const found = s.loopholes.includes(card.id);
@@ -80,7 +85,7 @@ export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot
         <button className={styles.primary} disabled={!name.trim() || pending || !!receipt}>{receipt ? (receipt.rank != null ? `Filed · #${receipt.rank}` : "Filed ✓") : pending ? "Submitting…" : "Submit to today’s board"}</button></div>
       <p role="status">{feedback}</p>
     </form>
-    {receipt && <Leaderboard compact date={date} />}
+    {receipt && <Leaderboard compact date={date} youName={name.trim().normalize("NFKC")} youProfit={receipt.profit ?? s.ledger.profit} />}
     <button type="button" className={styles.restart} onClick={copyReceipt}>
       {copyStatus === "copied" ? "Copied" : "Copy receipt"}
     </button>

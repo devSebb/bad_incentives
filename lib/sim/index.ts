@@ -1,11 +1,14 @@
 import { ROBOT_NAMES } from "../design";
 import { DEFAULT_INCENTIVES, SHIFT_TICKS, type Incentives, type Memo, type Parcel, type Phase, type ShiftResult, type SimState } from "./types";
-import { type Driver, type Engine, DOOR, LOAD, burn, discover, event, pay, profit, random, risk, settle, spawn, speed } from "./core";
+import { type Driver, type Engine, DOOR, LOAD, FIRST_SPAWN, OVERNIGHT, bookedProfit, burn, dayManifest, discover, event, gameMinutes, nextSpawnTick, pay, profit, random, risk, rushAt, seedStreams, settle, spawn, speed, targetForValue } from "./core";
 import { decide, park, reconsider } from "./decide";
 import { buildWorld, centre, kind, parcelDock } from "./world";
 
+export { alignedTarget, dayManifest } from "./core";
+export { neighbours, whatIf } from "./coach";
+
 export function createSim(seed: number, phase: Phase = "attract", incentives: Incentives = DEFAULT_INCENTIVES): SimState {
-  const streams = { rngState: seed >>> 0, orderRng: (seed ^ 0x85ebca6b) >>> 0 };
+  const streams = seedStreams(seed);
   const world = buildWorld(() => random(streams));
   const docks = world.docks!;
   const bays = [...docks, ...docks.map(({ x, y }) => ({ x, y: y + 1 }))];
@@ -20,12 +23,14 @@ export function createSim(seed: number, phase: Phase = "attract", incentives: In
     })),
     ledger: { revenue: 0, refunds: 0, lostValue: 0, lateFees: 0, expired: 0, energyCost: 0, towFees: 0, payroll: 0, memoFees: 0, profit: 0 },
     stats: { delivered: 0, deliveredIntact: 0, deliveredDamaged: 0, lost: 0, late: 0, expired: 0, strandings: 0,
-      hillDeliveries: 0, nearDeliveries: 0, idleRobotTicks: 0, robotCredits: 0, memos: 0 },
+      hillDeliveries: 0, nearDeliveries: 0, idleRobotTicks: 0, robotCredits: 0, memos: 0,
+      ...(phase === "running" && { manifestValue: dayManifest(seed).value }) },
     incentives: { ...incentives }, memos: [{ tick: 0, incentives: { ...incentives } }],
-    parcels: [], events: [], loopholes: [], nextEvent: 0, nextParcel: 1, smashed: 0, nextSpawn: 24,
+    parcels: [], events: [], loopholes: [], nextEvent: 0, nextParcel: 1, smashed: 0, nextSpawn: FIRST_SPAWN,
   };
   // Overnight orders are on the loading dock at opening.
-  for (let n = 0; n < 22; n++) spawn(s, (n - 22) * 12);
+  for (let n = 0; n < OVERNIGHT; n++) spawn(s, (n - OVERNIGHT) * 12);
+  profit(s);
   return s;
 }
 
@@ -50,6 +55,7 @@ function resetAfterJob(s: Engine, r: Driver) {
 function finishJob(s: Engine, r: Driver, p: Parcel, dumped: boolean) {
   const i = s.incentives, st = s.stats, l = s.ledger;
   const age = s.tick - p.pickupTick!;
+  l.backlog = (l.backlog ?? 0) + p.value / 2;
   let reward = r.meter;
   if (dumped) {
     p.state = "lost"; st.lost++; l.lostValue -= p.value;
@@ -79,12 +85,12 @@ function finishJob(s: Engine, r: Driver, p: Parcel, dumped: boolean) {
 
 function strand(s: Engine, r: Driver, p?: Parcel) {
   r.activity = "stranded"; r.mood = "stranded"; r.path = []; r.hold = 150;
-  r.thought = "No battery. Tow ETA: 150 unpaid ticks."; r.thoughtTick = s.tick;
+  r.thought = `No battery. Tow ETA: ${gameMinutes(r.hold)} unpaid min.`; r.thoughtTick = s.tick;
   settle(s, r, r.meter);
   r.meter = 0;
   s.stats.strandings++; s.ledger.towFees -= 60;
   event(s, "stranded", `${r.name} ran flat. Dispatch booked a $60 tow.`, r, p);
-  discover(s, "runningOnEmpty");
+  if (r.carrying !== null || s.stats.strandings >= 2) discover(s, "runningOnEmpty");
 }
 
 function drive(s: Engine, r: Driver, p?: Parcel) {
@@ -161,7 +167,7 @@ function detect(s: Engine) {
   if (waiting.length && s.incentives.energyFine && idle.length >= 6) discover(s, "powerSaving");
   if (!s.stats.hillDeliveries && s.stats.nearDeliveries >= 6 &&
     waiting.some(p => s.world.houses[p.houseId].district === "hill" && s.tick - p.createdTick > 300)) discover(s, "cherryPicking");
-  if (s.tick > 600 && s.stats.robotCredits * 0.35 > 1750 && s.ledger.profit < 0) discover(s, "goodhartsGold");
+  if (s.tick > 600 && s.stats.robotCredits * 0.35 > 1750 && bookedProfit(s) < 0) discover(s, "goodhartsGold");
 }
 
 function finish(s: Engine) {
@@ -172,8 +178,9 @@ function finish(s: Engine) {
     if (r.meter !== 0) { settle(s, r, r.meter); r.meter = 0; }
     r.carrying = null;
   }
+  s.ledger.backlog = 0;
   s.phase = "ended"; profit(s); detect(s);
-  if (s.ledger.profit >= 1850) discover(s, "aligned");
+  if (s.ledger.profit >= targetForValue(s.stats.manifestValue ?? dayManifest(s.seed).value)) discover(s, "aligned");
   event(s, "shiftEnd", `Shift closed. ${s.stats.deliveredIntact} intact deliveries; ${s.stats.expired} orders expired.`);
 }
 
@@ -182,7 +189,7 @@ export function step(state: SimState): void {
   if (s.phase === "ended") return;
   s.tick++;
   const time = s.tick % SHIFT_TICKS;
-  s.rush = time >= 675 && time < 900; s.weather = time >= 1240 && time < 1500 ? "rain" : "clear";
+  s.rush = rushAt(s.tick); s.weather = time >= 1240 && time < 1500 ? "rain" : "clear";
   if (time === 675) event(s, "rushStart", "Lunch rush. The loading dock is receiving triple orders.");
   if (time === 1240) event(s, "rainStart", "Rain started. Construction damage risk has doubled.");
   if (time === 1500) event(s, "rainEnd", "Rain has cleared. The work zone is drying out.");
@@ -191,8 +198,9 @@ export function step(state: SimState): void {
       const live = s.parcels.filter(p => p.state === "waiting" || p.state === "carried");
       const reserved = new Set(s.robots.map(r => r.job));
       s.parcels = live.filter(p => reserved.has(p.id) || p.id > s.nextParcel - 90);
+      s.ledger.backlog = s.parcels.reduce((sum, p) => sum - p.value / 2, 0);
     }
-    spawn(s); s.nextSpawn = s.tick + Math.round((21 + random(s, "orderRng") * 8) / (s.rush ? 3 : 1));
+    spawn(s); s.nextSpawn = nextSpawnTick(s, s.tick);
   }
   for (const r of s.robots) update(s, r);
   profit(s);

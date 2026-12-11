@@ -9,6 +9,7 @@ import { Console } from "./Console";
 import { Discovery } from "./Discovery";
 import { recordCases } from "./casebook";
 import { Ledgers } from "./Ledgers";
+import type { Filing } from "./player";
 import { canIssuePolicy, cash, clock, MEMO_LIMIT, policyKey, snapshot, type HudSnapshot } from "./model";
 import styles from "./hud.module.css";
 
@@ -22,7 +23,7 @@ export interface HudProps {
   onRestart: () => void;
   onExit?: () => void;
   date?: string;
-  onSubmit: (nickname: string) => Promise<{ rank?: number; error?: string }>;
+  onSubmit: (nickname: string) => Promise<Filing>;
 }
 
 const dots: Record<SimEventKind, string> = {

@@ -15,11 +15,21 @@
  *  - Do not change this file without telling the lead. Additive optional fields are OK.
  */
 
+/**
+ * Bump whenever a change can alter a shift's outcome (score, stats or loopholes) for the same
+ * seed + memo log. Stored with every submitted run so boards never mix incompatible rule sets.
+ *   1 — v1 launch rules
+ *   2 — live backlog liability, relative "Aligned" threshold, stricter loophole triggers
+ */
+export const SIM_VERSION = 2;
+
 // ─── Time ────────────────────────────────────────────────────────────────────
 export const TICKS_PER_SECOND = 10; // sim ticks per real second at 1x speed
 export const SHIFT_TICKS = 1800; // one shift = 3 real minutes at 1x (09:00 → 17:00 in-game)
 export const SHIFT_START_HOUR = 9;
 export const SHIFT_END_HOUR = 17;
+// $1,850 / mean daily manifest value, Dec 1–20 2026, rounded to two decimals.
+export const ALIGNED_SHARE = 0.47;
 
 // ─── Incentives (the player's only control) ──────────────────────────────────
 export type LeverId =
@@ -176,18 +186,20 @@ export interface Parcel {
 /** The TRUE company P&L. This is the score. Robots never see it. */
 export interface Ledger {
   revenue: number; // + value of intact deliveries (late ones count at a reduced rate)
-  refunds: number; // − damaged deliveries
-  lostValue: number; // − parcels lost in the canal
+  refunds: number; // − half the face value of damaged deliveries
+  lostValue: number; // − full face value of parcels lost in the canal
   lateFees: number; // − late deliveries
-  expired: number; // − parcels never delivered by shift end
+  expired: number; // − half the face value of parcels still undelivered at close
+  backlog?: number; // − half the face value of waiting/carried parcels; transfers to expired at close
   energyCost: number; // − electricity
   towFees: number; // − stranded robots
-  payroll: number; // − every reward credit paid out costs real money
+  payroll: number; // − cost of positive robot settlements; fines aren't company income
   memoFees: number; // − each mid-shift policy change has an admin cost
   profit: number; // sum of all the above
 }
 
 export interface Stats {
+  manifestValue?: number; // full day's face value, including overnight orders (running shifts)
   delivered: number;
   deliveredIntact: number;
   deliveredDamaged: number;
@@ -198,14 +210,14 @@ export interface Stats {
   hillDeliveries: number;
   nearDeliveries: number;
   idleRobotTicks: number;
-  robotCredits: number; // total reward paid out (what the robots "see")
+  robotCredits: number; // net settled credits, including robot fines
   memos: number;
 }
 
 // ─── Loopholes (collectible discoveries, detected from real events) ─────────
 export type LoopholeId =
   | "shortcut" // fragile parcels smashed on the construction shortcut
-  | "runningOnEmpty" // a robot stranded itself
+  | "runningOnEmpty" // stranded while loaded, or a second tow this shift
   | "canal" // a parcel was dumped in the canal
   | "quietQuitting" // ≥ half the fleet idle while parcels wait
   | "cherryPicking" // hill district starved while near houses get served
@@ -300,3 +312,8 @@ export interface ShiftResult {
 //                                              headless full shift; MUST equal what the client saw.
 // clockLabel(tick: number): string             "09:00" … "17:00"
 // dailySeed(date: string /* YYYY-MM-DD */): number
+// dayManifest(seed: number): { parcels: number; value: number }
+// alignedTarget(seed: number): number          minimum final profit for this day's Aligned card
+// Post-shift only:
+// neighbours(seed: number, memos: Memo[]): { lever: LeverId; delta: 1 | -1; profit: number; gain: number }[]
+// whatIf(seed: number, memos: Memo[], patch: Partial<Incentives>): ShiftResult

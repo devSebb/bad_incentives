@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { palette } from "@/lib/design";
 import type { Ledger } from "@/lib/sim/types";
-import { cash, number, rows, type HudSnapshot } from "./model";
+import { cash, number, type HudSnapshot } from "./model";
+import { breakdown } from "./breakdown";
+import { Aligned } from "./Aligned";
 import styles from "./hud.module.css";
 
-function Count({ value, money = false }: { value: number; money?: boolean }) {
+function Count({ value }: { value: number }) {
   const current = useRef(value);
   const [display, setDisplay] = useState(value);
   useEffect(() => {
@@ -19,12 +21,12 @@ function Count({ value, money = false }: { value: number; money?: boolean }) {
     id = requestAnimationFrame(update);
     return () => cancelAnimationFrame(id);
   }, [value]);
-  return <>{money ? cash(display) : number(display)}</>;
+  return <>{number(display)}</>;
 }
 
 export function Breakdown({ ledger }: { ledger: Ledger }) {
-  return <dl className={styles.breakdown}>{rows.map(([key, name]) => <div key={key}>
-    <dt>{name}</dt><dd>{cash(key === "revenue" ? ledger[key] : -Math.abs(ledger[key] ?? 0))}</dd>
+  return <dl className={styles.breakdown}>{breakdown(ledger).map(({ key, name, amount }) => <div key={key}>
+    <dt>{name}</dt><dd>{cash(amount)}</dd>
   </div>)}</dl>;
 }
 
@@ -46,7 +48,8 @@ export function Ledgers({ s }: { s: HudSnapshot }) {
     </div>
     <div className={styles.divider} />
     <p className={styles.metricLabel}>What you actually get</p>
-    <div className={styles.metric} style={{ color: moneyColor }}><span><Count value={profit} money /></span><small>profit</small></div>
+    <div className={styles.metric} style={{ color: moneyColor }}><span>{cash(profit)}</span><small>profit</small></div>
+    <Aligned seed={s.seed} profit={profit} />
     <div className={styles.gap} aria-label={`Robot credits ${number(credits)}, company profit ${cash(profit)}`}>
       <span className={styles.tag}>Reward / return</span>
       {[credits, profit].map((v, i) => <div key={i} className={styles.bar}><i style={{ width: `${Math.abs(v) / scale * 50}%`, left: v >= 0 ? "50%" : `${50 - Math.abs(v) / scale * 50}%`, background: i ? moneyColor : palette.reward }} /></div>)}

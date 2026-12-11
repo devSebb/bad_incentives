@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { LEVERS, LOOPHOLES, MAX_NOTCH, type Memo } from "../../lib/sim/types";
 import { cash, number } from "./model";
+import { Histogram, type Distribution } from "./Histogram";
+import insights from "./insights.module.css";
 import styles from "./leaderboard.module.css";
 
 type Row = {
@@ -18,12 +20,15 @@ type BoardData = {
   date: string;
   seed: number;
   top: Row[];
+  firstTry?: Row[];
+  histogram?: Distribution;
+  policiesHidden?: boolean;
   shame: Row[];
   totalRuns: number;
   loopholes: { loophole: string; runs: number }[];
 };
 type BoardState = { status: "loading" | "error" } | { status: "ready"; data: BoardData };
-type Props = { highlightId?: string; compact?: boolean; date?: string };
+type Props = { highlightId?: string; youName?: string; youProfit?: number; compact?: boolean; date?: string };
 
 function Fingerprint({ memos }: { memos: Memo[] }) {
   const final = memos[memos.length - 1]?.incentives;
@@ -41,8 +46,11 @@ function Dots({ ids }: { ids: string[] }) {
   </span>;
 }
 
-export function LeaderboardView({ state, compact, highlightId }: Props & { state: BoardState }) {
+export function LeaderboardView({ state, compact, highlightId, youName, youProfit }: Props & { state: BoardState }) {
+  const [firstOnly, setFirstOnly] = useState(false);
   const data = state.status === "ready" ? state.data : undefined;
+  const ranked = (firstOnly ? data?.firstTry : undefined) ?? data?.top ?? [];
+  const isYou = (row: Row) => row.id === highlightId || row.nickname.toLowerCase() === youName?.toLowerCase();
   return <section className={styles.card} data-compact={!!compact} aria-label="Today's board" aria-busy={state.status === "loading"}>
     <header className={styles.header}>
       <div className={styles.caption}>FIG. 7 — TODAY&apos;S BOARD</div>
@@ -56,18 +64,25 @@ export function LeaderboardView({ state, compact, highlightId }: Props & { state
     </div>}
     {state.status === "error" && <p role="status" className={styles.note}>Today&apos;s board couldn&apos;t be loaded. Try again later.</p>}
     {data && (data.totalRuns === 0 ? <p className={styles.note}>No shifts filed yet today. Be the first name on the board.</p> : <>
-      <table className={styles.ranking} aria-label="Top ten shifts by company profit">
+      {data.firstTry && <div className={insights.tabs} role="group" aria-label="Ranked shifts">
+        <button type="button" aria-pressed={!firstOnly} onClick={() => setFirstOnly(false)}>Best shifts</button>
+        <button type="button" aria-pressed={firstOnly} onClick={() => setFirstOnly(true)}>First attempts</button>
+      </div>}
+      {data.policiesHidden && <p className={styles.note}>Policies revealed after the shift closes.</p>}
+      <table className={styles.ranking} aria-label={firstOnly ? "First attempts by company profit" : "Top ten shifts by company profit"}>
         <thead><tr><th scope="col">Rank</th><th scope="col">Dispatch</th><th scope="col">Policy</th><th scope="col">Profit / credits</th></tr></thead>
-        <tbody>{data.top.slice(0, 10).map(row => <tr key={row.id} data-highlight={row.id === highlightId}>
-          <td>#{data.top.findIndex(r => r.profit === row.profit) + 1}</td>
-          <th scope="row"><span className={styles.name}>{row.nickname}</span>{row.id === highlightId && <small className={styles.you}>You</small>}
+        <tbody>{ranked.slice(0, 10).map(row => <tr key={row.id} data-highlight={isYou(row)}>
+          <td>#{ranked.findIndex(r => r.profit === row.profit) + 1}</td>
+          <th scope="row"><span className={styles.name}>{row.nickname}</span>{isYou(row) && <small className={styles.you}>You</small>}
             <Dots ids={row.loopholes} /></th>
-          <td><Fingerprint memos={row.memos} /></td>
+          <td>{data.policiesHidden ? <span aria-label="Policy hidden">—</span> : <Fingerprint memos={row.memos} />}</td>
           <td><strong className={styles.money} data-loss={row.profit < 0}>{cash(row.profit)}</strong><small className={styles.credits}>{number(row.robot_credits)} cr</small></td>
         </tr>)}</tbody>
       </table>
+      {firstOnly && !ranked.length && <p className={styles.note}>No first attempts filed yet.</p>}
+      {data.histogram && <Histogram data={data.histogram} you={youProfit} />}
       <section className={styles.group}><h4>Hall of shame</h4><p className={styles.sub}>Richest robots, poorest company</p>
-        {data.shame.length ? <ul className={styles.shame}>{data.shame.map(row => <li key={row.id} data-highlight={row.id === highlightId}>
+        {data.shame.length ? <ul className={styles.shame}>{data.shame.map(row => <li key={row.id} data-highlight={isYou(row)}>
           <span className={styles.name}>{row.nickname}</span><span className={styles.credits}>{number(row.robot_credits)} cr</span>
           <span className={styles.money} data-loss={row.profit < 0}>{cash(row.profit)}</span>
         </li>)}</ul> : <p className={styles.note}>No companies finished in the red.</p>}
@@ -81,7 +96,7 @@ export function LeaderboardView({ state, compact, highlightId }: Props & { state
   </section>;
 }
 
-export default function Leaderboard({ highlightId, compact = false, date }: Props) {
+export default function Leaderboard({ compact = false, date, ...highlight }: Props) {
   const [state, setState] = useState<BoardState>({ status: "loading" });
   useEffect(() => {
     const controller = new AbortController();
@@ -104,5 +119,5 @@ export default function Leaderboard({ highlightId, compact = false, date }: Prop
     void load();
     return () => controller.abort();
   }, [compact, date]);
-  return <LeaderboardView state={state} highlightId={highlightId} compact={compact} />;
+  return <LeaderboardView state={state} {...highlight} compact={compact} />;
 }

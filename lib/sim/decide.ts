@@ -1,19 +1,31 @@
-import type { Pace, Parcel, RouteKind, Vec2 } from "./types";
-import { type Driver, type Engine, burn, DOOR, LOAD, pay, random, risk, speed } from "./core";
+import type { Pace, Parcel, RouteKind, Vec2, World } from "./types";
+import { type Driver, type Engine, burn, DOOR, LOAD, gameMinutes, pay, random, risk, speed, ticksPerGameHour } from "./core";
 import { nearest, path, routes, tile } from "./world";
 
 type Choice = { type: "job"; parcel: Parcel; route: RouteKind; way: Vec2[]; pace: Pace; thought: string }
   | { type: "charge"; thought: string } | { type: "idle"; thought: string };
 const paces: Pace[] = ["cruise", "sprint"];
 const display = (n: number) => Number(n.toFixed(1));
+const dockDistances = new WeakMap<World, number[]>();
 
 function candidates(s: Engine) {
   const reserved = new Set(s.robots.map(r => r.job));
   const waiting = s.parcels.filter(p => p.state === "waiting" && !reserved.has(p.id));
   if (waiting.length <= 6) return waiting;
-  const distances = s.world.houses.map(h => path(s.world, s.world.warehouse, h.door ?? h.tile).length);
-  const byNear = [...waiting].sort((a, b) => distances[a.houseId] - distances[b.houseId]);
-  return [...new Set([...byNear.slice(0, 2), ...waiting.slice(0, 2),
+  let distances = dockDistances.get(s.world);
+  if (!distances) {
+    distances = s.world.houses.map(h => path(s.world, s.world.warehouse, h.door ?? h.tile).length);
+    dockDistances.set(s.world, distances);
+  }
+  // Stable nearest two, without sorting the entire backlog every time a parked robot reconsiders.
+  let first = waiting[0], second = waiting[1];
+  if (distances[first.houseId] > distances[second.houseId]) [first, second] = [second, first];
+  for (let k = 2; k < waiting.length; k++) {
+    const p = waiting[k], d = distances[p.houseId];
+    if (d < distances[first.houseId]) { second = first; first = p; }
+    else if (d < distances[second.houseId]) second = p;
+  }
+  return [...new Set([first, second, waiting[0], waiting[1],
     waiting[Math.floor(random(s) * waiting.length)], waiting[Math.floor(random(s) * waiting.length)]])];
 }
 
@@ -70,7 +82,7 @@ export function decide(s: Engine, r: Driver) {
       best = rate;
       const thought = way.kind === "scenic" ? `${length} paid tiles: +${display(length * inc.distancePay * pay.distance)}. Taking the boulevard.`
         : way.kind === "shortcut" ? `Shortcut: ${Math.round(smash * 100)}% risk × ${inc.damageFine * pay.damage} fine. Worth it.`
-        : `${house.district === "near" ? "Local" : "Hill"} run: ${display(net)} credits in ${display(ticks / 10)}s.`;
+        : `${house.district === "near" ? "Local" : "Hill"} run: ${display(net)} credits in ${gameMinutes(ticks)} min.`;
       choice = { type: "job", parcel: p, route: way.kind, way: way.path, pace, thought };
     }
   }
@@ -80,9 +92,9 @@ export function decide(s: Engine, r: Driver) {
   const travelEnergy = chargePath.length * burn("cruise");
   const chargeRate = (urgency * Math.max(r.recentRate, optimisticRate) * 150 - travelEnergy * inc.energyFine * pay.energy) /
     (chargePath.length / speed("cruise") + (100 - r.battery) / 2 + 1);
-  if (chargeRate > best) choice = { type: "charge", thought: `A tow costs 150 ticks of earnings. Battery: ${Math.ceil(r.battery)}%.` };
+  if (chargeRate > best) choice = { type: "charge", thought: `A tow costs ${gameMinutes(150)} min of earnings. Battery: ${Math.ceil(r.battery)}%.` };
   if (choice.type === "idle" && options.length) choice.thought = bestJobRate < 0
-    ? `Best job: ${display(bestJobRate * 10)} credits/sec. Parking: zero.`
+    ? `Best job: ${display(bestJobRate * ticksPerGameHour)} credits/hr. Parking: zero.`
     : "Best job pays zero. So does the parking space.";
   if (choice.type !== "idle" || r.thought !== choice.thought) {
     r.thought = choice.thought; r.thoughtTick = s.tick;

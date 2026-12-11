@@ -7,6 +7,7 @@ export const cash = (n: number) => `${n < 0 && Math.round(Math.abs(n)) > 0 ? "âˆ
 export const rows: [keyof Omit<Ledger, "profit">, string][] = [
   ["revenue", "Revenue"], ["refunds", "Refunds"], ["lostValue", "Lost parcels"], ["lateFees", "Late fees"],
   ["expired", "Expired"], ["energyCost", "Energy"], ["towFees", "Tows"], ["payroll", "Payroll"], ["memoFees", "Memo fees"],
+  ["backlog", "Unfinished orders (provision)"],
 ];
 
 /** Copy only HUD fields: the engine mutates in place and its world is much larger. */
@@ -34,11 +35,13 @@ export function snapshot(s: SimState, previous?: HudSnapshot): HudSnapshot {
     seed: s.seed, tick: s.tick, phase: s.phase, incentives: { ...s.incentives }, ledger: { ...s.ledger },
     stats: { ...s.stats }, loopholes: [...s.loopholes], events: s.events.slice(-5).reverse(),
     memoTicks: s.memos.map(m => m.tick), pins, quotes, history: history.slice(-30),
+    memos: s.phase === "ended" ? s.memos.map(m => ({ ...m, incentives: { ...m.incentives } })) : [],
     boardTarget: updateTarget(s, sameShift ? previous.tick : s.tick - 1, sameShift ? previous.boardTarget : undefined),
   };
 }
 export interface HudSnapshot extends Pick<SimState, "seed" | "tick" | "phase" | "incentives" | "ledger" | "stats" | "loopholes" | "events"> {
   memoTicks: number[];
+  memos: SimState["memos"];
   pins: Partial<Record<LoopholeId, number>>;
   quotes: Partial<Record<LoopholeId, string>>;
   boardTarget: BoardTarget;

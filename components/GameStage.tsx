@@ -10,10 +10,11 @@
 import dynamic from "next/dynamic";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Hud from "@/components/hud/Hud";
+import { getPlayerId, type Filing } from "@/components/hud/player";
 import Depot from "@/components/landing/Depot";
 import Legend from "@/components/world/Legend";
 import { createSim, dailySeed, issueMemo, step } from "@/lib/sim";
-import { TICKS_PER_SECOND, type Incentives, type SimState } from "@/lib/sim/types";
+import { SIM_VERSION, TICKS_PER_SECOND, type Incentives, type SimState } from "@/lib/sim/types";
 
 const World = dynamic(() => import("@/components/world/World"), { ssr: false });
 
@@ -114,18 +115,18 @@ export default function GameStage({
   const onMemo = useCallback((inc: Incentives) => issueMemo(simRef.current, inc), []);
 
   const onSubmit = useCallback(
-    async (nickname: string): Promise<{ rank?: number; error?: string }> => {
+    async (nickname: string): Promise<Filing> => {
       const s = simRef.current;
       if (s.phase !== "ended") return { error: "Finish the shift first." };
       try {
         const res = await fetch("/api/runs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ nickname, date: runDate, memos: s.memos }),
+          body: JSON.stringify({ nickname, date: runDate, memos: s.memos, player: getPlayerId(), simVersion: SIM_VERSION }),
         });
-        const data = (await res.json()) as { rank?: number; error?: string };
+        const data = (await res.json()) as Filing;
         if (!res.ok) return { error: data.error ?? "Could not file your shift." };
-        return { rank: data.rank };
+        return data;
       } catch {
         return { error: "Network error. Try again." };
       }

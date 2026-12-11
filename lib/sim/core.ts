@@ -1,4 +1,4 @@
-import { LOOPHOLES, type LoopholeId, type Parcel, type Robot, type SimEvent, type SimState } from "./types";
+import { ALIGNED_SHARE, LOOPHOLES, SHIFT_TICKS, SHIFT_START_HOUR, SHIFT_END_HOUR, type LoopholeId, type Parcel, type Robot, type SimEvent, type SimState } from "./types";
 import { centre, parcelDock } from "./world";
 
 export interface Driver extends Robot {
@@ -26,14 +26,40 @@ export function random(s: Pick<Engine, "rngState" | "orderRng">, stream: "rngSta
   t ^= t + Math.imul(t ^ t >>> 7, t | 61);
   return ((t ^ t >>> 14) >>> 0) / 4294967296;
 }
-export function spawn(s: Engine, createdTick = s.tick) {
+type Streams = Pick<Engine, "rngState" | "orderRng">;
+export const seedStreams = (seed: number): Streams => ({ rngState: seed >>> 0, orderRng: (seed ^ 0x85ebca6b) >>> 0 });
+export const OVERNIGHT = 22, FIRST_SPAWN = 24;
+export const rushAt = (tick: number) => tick % SHIFT_TICKS >= 675 && tick % SHIFT_TICKS < 900;
+export const nextSpawnTick = (s: Streams, tick: number) =>
+  tick + Math.round((21 + random(s, "orderRng") * 8) / (rushAt(tick) ? 3 : 1));
+function drawOrder(s: Streams, createdTick: number) {
   const roll = () => random(s, "orderRng");
   const houseId = roll() < 0.35 ? 6 + Math.floor(roll() * 4) : Math.floor(roll() * 6);
+  return { houseId, value: 10 + Math.floor(roll() * 51), fragile: roll() < 0.4,
+    createdTick, deadlineTick: createdTick + 420 + Math.floor(roll() * 61) };
+}
+/** Replay only the order stream; routing, damage and decisions never draw from it. */
+export function dayManifest(seed: number): { parcels: number; value: number } {
+  const streams = seedStreams(seed);
+  let parcels = OVERNIGHT, value = 0;
+  for (let i = 0; i < OVERNIGHT; i++) value += drawOrder(streams, (i - OVERNIGHT) * 12).value;
+  for (let t = FIRST_SPAWN; t <= SHIFT_TICKS; t = nextSpawnTick(streams, t)) {
+    value += drawOrder(streams, t).value; parcels++;
+  }
+  return { parcels, value };
+}
+export const targetForValue = (value: number) => Math.round(ALIGNED_SHARE * value);
+export const alignedTarget = (seed: number): number => targetForValue(dayManifest(seed).value);
+export const ticksPerGameHour = SHIFT_TICKS / (SHIFT_END_HOUR - SHIFT_START_HOUR);
+export const gameMinutes = (ticks: number) => Math.round(ticks * 60 / ticksPerGameHour);
+
+export function spawn(s: Engine, createdTick = s.tick) {
+  const order = drawOrder(s, createdTick);
   const id = s.nextParcel++;
+  s.ledger.backlog = (s.ledger.backlog ?? 0) - order.value / 2;
   s.parcels.push({
-    id, value: 10 + Math.floor(roll() * 51), fragile: roll() < 0.4,
-    damaged: false, createdTick, deadlineTick: createdTick + 420 + Math.floor(roll() * 61),
-    pickupTick: null, state: "waiting", pos: centre(parcelDock(s.world, id)), carrierId: null, houseId,
+    id, ...order, damaged: false, pickupTick: null, state: "waiting",
+    pos: centre(parcelDock(s.world, id)), carrierId: null,
   });
 }
 export function event(s: Engine, kind: SimEvent["kind"], text: string, r?: Driver, p?: Parcel, loophole?: LoopholeId) {
@@ -61,7 +87,10 @@ export function settle(s: Engine, r: Driver, reward: number) {
   r.credits += delta; r.lastDelta = delta; r.lastDeltaTick = s.tick;
   s.stats.robotCredits += delta; s.ledger.payroll -= Math.max(0, delta) * PAYROLL;
 }
-export function profit(s: Engine) {
+export function bookedProfit(s: Engine) {
   const l = s.ledger;
-  l.profit = l.revenue + l.refunds + l.lostValue + l.lateFees + l.expired + l.energyCost + l.towFees + l.payroll + l.memoFees;
+  return l.revenue + l.refunds + l.lostValue + l.lateFees + l.expired + l.energyCost + l.towFees + l.payroll + l.memoFees;
+}
+export function profit(s: Engine) {
+  s.ledger.profit = bookedProfit(s) + (s.ledger.backlog ?? 0);
 }
