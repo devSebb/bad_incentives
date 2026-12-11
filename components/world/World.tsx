@@ -11,6 +11,7 @@ import Town from "./Town";
 import Effects from "./Effects";
 import Routes from "./Routes";
 import { cameraFrame } from "./framing";
+import { beginRollout, ROLLOUT_SECONDS } from "./dispatch";
 import Evidence from "./Evidence";
 import TowTruck from "./TowTruck";
 
@@ -81,6 +82,12 @@ const clearSky=new T.Color("#ffffff"),rainSky=new T.Color("#c8dced");
 type Portal=RefObject<HTMLElement>;
 function Scene({getState,interactive=false,onRobotClick,portal,selected,release}:Props&{portal:Portal}&Tracking) {
   const world=getState().world;
+  const rollout=useRef(Infinity),previous=useRef<typeof world|null>(null);
+  useFrame((_,dt)=>{
+    if(previous.current!==world){
+      previous.current=world;rollout.current=beginRollout(getState())?0:Infinity;
+    }else if(rollout.current<ROLLOUT_SECONDS)rollout.current+=Math.min(dt,.10);
+  },-3);
   return <>
     <color attach="background" args={[palette.paper]}/>
     <fog attach="fog" args={[palette.paper,world.size*3.7,world.size*6]}/>
@@ -89,9 +96,9 @@ function Scene({getState,interactive=false,onRobotClick,portal,selected,release}
     <mesh rotation-x={-Math.PI/2} position-y={-.49} receiveShadow onClick={e=>{if(e.delta<5)release();}}>
       <planeGeometry args={[800,800]}/><shadowMaterial transparent opacity={.15}/>
     </mesh>
-    <Town world={world} getState={getState} portal={portal}/>
-    <Routes getState={getState}/>
-    <Fleet getState={getState} onRobotClick={onRobotClick} portal={portal} interactive={interactive} selected={selected} release={release}/>
+    <Town world={world} getState={getState} portal={portal} rollout={rollout}/>
+    <Routes getState={getState} rollout={rollout}/>
+    <Fleet getState={getState} onRobotClick={onRobotClick} portal={portal} interactive={interactive} selected={selected} release={release} rollout={rollout}/>
     <Effects getState={getState}/>
     {/* EVIDENCE_SLOT */}
     <Evidence getState={getState}/>

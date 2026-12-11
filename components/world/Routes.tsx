@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as T from "three";
 import { palette } from "@/lib/design";
 import type { Robot, SimState } from "@/lib/sim/types";
 import { destination } from "./signals";
 import { heightAt } from "./relief";
+import { ROLLOUT_SECONDS } from "./dispatch";
 
 function Route({getState,initial}:{getState:()=>SimState;initial:Robot}){
   const n=getState().world.size, color=palette[initial.model], tick=useRef(-1);
@@ -53,6 +54,8 @@ function Route({getState,initial}:{getState:()=>SimState;initial:Robot}){
     </mesh>
   </group>;
 }
-export default function Routes({getState}:{getState:()=>SimState}) {
-  return <>{getState().robots.map(r=><Route key={r.id} initial={r} getState={getState}/>)}</>;
+export default function Routes({getState,rollout}:{getState:()=>SimState;rollout:RefObject<number>}) {
+  const group=useRef<T.Group>(null!);
+  useFrame(()=>{group.current.visible=rollout.current>=ROLLOUT_SECONDS;});
+  return <group ref={group}>{getState().robots.map(r=><Route key={r.id} initial={r} getState={getState}/>)}</group>;
 }

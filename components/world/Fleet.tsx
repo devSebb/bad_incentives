@@ -14,6 +14,7 @@ import { activityGlyph, DISPLAY_TPS, glyphs } from "./signals";
 import { arrangeGauges, arrangeNotes, type Point } from "./notes";
 import Battery from "./Battery";
 import RobotCard, {type TrackingCard} from "./RobotCard";
+import { dispatchLane, rolloutPose, ROLLOUT_SECONDS } from "./dispatch";
 
 const wheel = new T.CylinderGeometry(1,1,1,18).rotateZ(Math.PI/2);
 const orb = new T.SphereGeometry(1,12,8);
@@ -161,10 +162,12 @@ function face(mood:Mood) {
   const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;faceCache.set(mood,map);return map;
 }
 
-type Props={getState:()=>SimState;onRobotClick?:(id:number)=>void;portal:RefObject<HTMLElement>;interactive:boolean;selected:number|null;release:()=>void};
+type Props={getState:()=>SimState;onRobotClick?:(id:number)=>void;portal:RefObject<HTMLElement>;interactive:boolean;selected:number|null;release:()=>void;rollout:RefObject<number>};
 type Overlays={notes:RefObject<Map<number,number>>;offsets:RefObject<Map<number,Point>>};
-function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,selected,release}:{initial:Robot}&Overlays&Props) {
+function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,selected,release,rollout}:{initial:Robot}&Overlays&Props) {
   const spec=specs[initial.model];
+  const world=getState().world,lane=useMemo(()=>dispatchLane(world,initial.id),[world,initial.id]);
+  const overlays=useRef<HTMLDivElement>(null),wasRolling=useRef(false);
   const tracking=selected===initial.id,details=useRef<TrackingCard>(null),readoutTick=useRef(-1),point=useMemo(()=>new T.Vector3(),[]);
   const root=useRef<T.Group>(null!),cab=useRef<T.Group>(null!),antenna=useRef<T.Group>(null!),pack=useRef<T.Group>(null!);
   const tag=useRef<T.Mesh>(null!), eyes=useRef<T.MeshBasicMaterial>(null!), light=useRef<T.MeshBasicMaterial>(null!);
@@ -186,6 +189,12 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
     const state=getState(),r=state.robots.find(v=>v.id===initial.id);if(!r)return;
     const elapsed=clock.elapsedTime,t=elapsed+r.id*.7,follow=1-Math.exp(-Math.min(dt,.1)*15);
     const obj=root.current,m=travel.current;
+    const intro=rollout.current<ROLLOUT_SECONDS?rolloutPose(lane,r.id,rollout.current,r.pos):null;
+    if(wasRolling.current&&!intro){
+      initialized.current=false;m.tick=-1;obj.scale.setScalar(1);
+      if(overlays.current)overlays.current.style.visibility="visible";
+    }
+    wasRolling.current=!!intro;
     const parcel=r.carrying===null?undefined:state.parcels.find(v=>v.id===r.carrying);
     if(m.tick!==state.tick){
       const observed=elapsed-m.start;
@@ -201,8 +210,13 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
     }
     const handoff=elapsed-m.holdStart, stopped=handoff>=0&&handoff<.30;
     const dx=m.toX-m.fromX,dz=m.toZ-m.fromZ,progress=Math.min(1,(elapsed-m.start)/m.duration);
-    const moving=!stopped&&Math.abs(dx)+Math.abs(dz)>.015&&progress<1;
-    if(!initialized.current||Math.hypot(dx,dz)>3||state.tick===0){
+    const moving=intro?intro.rolling:!stopped&&Math.abs(dx)+Math.abs(dz)>.015&&progress<1;
+    if(intro){
+      obj.position.x=intro.x;obj.position.z=intro.z;obj.scale.setScalar(intro.scale);
+      if(!initialized.current)obj.rotation.y=lane.spin;
+      initialized.current=true;
+      if(overlays.current)overlays.current.style.visibility="hidden";
+    }else if(!initialized.current||Math.hypot(dx,dz)>3||state.tick===0){
       obj.position.x=m.fromX=m.toX;obj.position.z=m.fromZ=m.toZ;obj.rotation.y=Math.PI/2-r.heading;initialized.current=true;
     }else if(stopped){
       obj.position.x=m.holdX;obj.position.z=m.holdZ;
@@ -217,7 +231,7 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
     }
     const targetHouse=!r.path.length&&r.activity==="delivering"&&parcel?state.world.houses.find(h=>h.id===parcel.houseId):undefined;
     const heading=targetHouse?.door?Math.atan2(targetHouse.tile.y-targetHouse.door.y,targetHouse.tile.x-targetHouse.door.x):r.heading;
-    const spin=Math.PI/2-heading;
+    const spin=intro?.rolling?intro.spin:Math.PI/2-heading;
     const delta=Math.atan2(Math.sin(spin-obj.rotation.y),Math.cos(spin-obj.rotation.y));
     const tile=state.world.tiles[Math.floor(obj.position.z)*state.world.size+Math.floor(obj.position.x)];
     obj.position.y=(tile==="bridge"?.185:.115)+heightAt(state.world,obj.position.x,obj.position.z);
@@ -325,7 +339,7 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
       if(prevText.current!==text){label.current.textContent=text; prevText.current=text;}
     }
   });
-  return <group ref={root} position={[initial.pos.x,.115,initial.pos.y]}
+  return <group ref={root} name={`Courier ${initial.id}`} position={[initial.pos.x,.115,initial.pos.y]}
     onClick={e=>{if(onRobotClick&&e.delta<5){e.stopPropagation();onRobotClick(initial.id);}}}
     onPointerOver={e=>{if(interactive||onRobotClick){e.stopPropagation();hover.current=true;if(onRobotClick)gl.domElement.style.setProperty("cursor","pointer");}}}
     onPointerOut={()=>{hover.current=false;if(onRobotClick)gl.domElement.style.removeProperty("cursor");}}>
@@ -369,6 +383,7 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
     {initial.model==="sprinter"&&<group ref={streaks}>{[0,1].map(i=><mesh key={i} geometry={streakGeom} material={streakMat}/>)}</group>}
     <Html portal={portal} position={[0,spec.mastY+.40,0]} zIndexRange={tracking?[8,8]:[3,1]}
       style={{pointerEvents:"none",width:0,height:0}}>
+      <div ref={overlays}>
       <i ref={leader} aria-hidden="true" style={{position:"absolute",left:0,top:0,width:0,height:1,
         transformOrigin:"left center",background:"#90968c99"}}/>
       <div ref={status} role={interactive?"button":"img"} tabIndex={interactive?0:undefined}
@@ -386,6 +401,7 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
         border:"1px solid #d9d6cd",borderRadius:6,background:"#fffefaee",boxShadow:"0 2px 5px #27282012",
         font:"11px/1.36 var(--font-geist-mono, ui-monospace), monospace",color:p.ink}}>
         <b style={{color:p[initial.model],marginRight:4}}>{initial.name}</b><span ref={label}/>
+      </div>
       </div>
     </Html>
   </group>;

@@ -4,10 +4,37 @@ import { heightAt } from "./relief";
 import { canShowThought } from "./visibility";
 import { batteryReading, cargoLabel, destination, DISPLAY_TPS, orderQueues } from "./signals";
 import { cameraFrame } from "./framing";
+import { atLoadingBay,beginRollout,dispatchLane,rolloutPose,ROLLOUT_SECONDS } from "./dispatch";
 import { houseFrame, warehouseFrame } from "./addresses";
 import { arrangeGauges, arrangeNotes } from "./notes";
 
 describe("the physical model", () => {
+  it("opens HQ for any loading bay within 1.5 tiles; a distant house does not trigger it",()=>{
+    const {world}=createSim(411),dock=world.docks!.at(-1)!;
+    expect(atLoadingBay(world,[{pos:{x:dock.x+.5,y:dock.y+2}}])).toBe(true);
+    expect(atLoadingBay(world,[{pos:{x:dock.x+.5,y:dock.y+2.01}}])).toBe(false);
+    expect(atLoadingBay(world,[])).toBe(false);
+    expect(atLoadingBay({...world,docks:undefined},[{pos:{x:world.warehouse.x+.5,y:world.warehouse.y+.5}}])).toBe(true);
+  });
+
+  it("stages every courier at the HQ entrance then returns it to the exact live position",()=>{
+    const s=createSim(411,"running"),before=JSON.stringify(s);
+    expect(beginRollout(s)).toBe(true);expect(beginRollout({phase:"running",tick:25})).toBe(false);
+    expect(beginRollout({phase:"attract",tick:340})).toBe(true);
+    for(const r of s.robots){
+      const lane=dispatchLane(s.world,r.id);
+      const start=rolloutPose(lane,r.id,0,r.pos);
+      expect(start.x).toBeCloseTo(s.world.warehouse.x+.5-lane.dx*1.24);
+      expect(start.z).toBeCloseTo(s.world.warehouse.y+.5-lane.dz*1.24);
+      expect(start.scale).toBe(0);
+      const parked=rolloutPose(lane,r.id,r.id*.22+1.5,r.pos);
+      expect(parked.x).toBeCloseTo(lane.bayX);expect(parked.z).toBeCloseTo(lane.bayZ);
+      const remote={x:21.5,y:8.5},end=rolloutPose(lane,r.id,ROLLOUT_SECONDS,remote);
+      expect([end.x,end.z,end.scale]).toEqual([remote.x,remote.y,1]);
+    }
+    expect(JSON.stringify(s)).toBe(before);
+  });
+
   it("starts at street scale in the game but retains the hero and zoom-out overview",()=>{
     const {world}=createSim(411);
     const hero=cameraFrame(world,1440,900,false,false),game=cameraFrame(world,1440,900,true,true);

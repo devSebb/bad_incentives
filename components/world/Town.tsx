@@ -11,6 +11,7 @@ import { houseFrame, warehouseFrame } from "./addresses";
 import { Orders, DistrictPlate, type Address, type Plate } from "./OrderBadges";
 import { districtTone } from "./signals";
 import Headquarters from "./Headquarters";
+import LoadingDoors from "./LoadingDoors";
 
 type V3 = [number, number, number];
 type Shape = "box" | "round" | "cone" | "leaf" | "gable" | "hip";
@@ -129,7 +130,10 @@ function layout(w: World) {
   }
   halo(depot.cx,depot.cz,2.75*depot.sx,2.7*depot.sz);
   shop(0,.08,-.27,1.88,.16,1.75,"#d0ccc1");
-  shop(0,.69,-.38,1.74,1.09,1.22,p.paperHi);
+  // Recess the front wall behind the shutter tracks; an open bay has depth.
+  shop(0,.69,-.54,1.74,1.09,.90,p.paperHi);
+  for(const x of [-.848,.848])shop(x,.55,.07,.044,.81,.34,p.paperHi);
+  shop(0,1.05,.07,1.74,.39,.34,p.paperHi);
   shop(0,1.25,-.38,1.82,.10,1.34,stone);
   shop(0,1.32,-.38,1.73,.04,1.24,warm);
   // Continuous smoked clerestory, mullions and a slender floating dock canopy.
@@ -146,9 +150,10 @@ function layout(w: World) {
   const dockXs=footprint&&w.docks?.length?w.docks.map(v=>
     ((v.x+.5-depot.cx)*Math.cos(depot.spin)-(v.y+.5-depot.cz)*Math.sin(depot.spin))/depot.sx):[-.21];
   for(const u of dockXs){
-    const width=Math.min(.9,1.46/dockXs.length);
-    shop(u,.50,.25,width,.75,.06,"#9ba59e");
-    for(let i=0;i<7;i++)shop(u,.19+i*.095,.289,width*.91,.048,.025,"#d5d6cf");
+    const width=Math.min(.92,1.63/dockXs.length);
+    shop(u,.50,-.078,width,.76,.021,"#445551");
+    for(const side of [-1,1])shop(u+side*(width/2+.009),.502,.083,.022,.773,.397,"#99a49d");
+    shop(u,.899,.271,width+.06,.071,.091,"#82948a");
     shop(u,.897,.445,width*.64,.011,.051,"#fffbe5");
     shop(u,.16,.35,width*.97,.035,.26,"#e6dcc3");
   }
@@ -424,7 +429,7 @@ function layout(w: World) {
   }
   const sign=new T.Vector3(-.03*depot.sx,1.09,.277*depot.sz).applyAxisAngle(new T.Vector3(0,1,0),depot.spin)
     .add(new T.Vector3(depot.cx,.075+heightAt(w,depot.cx,depot.cz),depot.cz));
-  return { batches, stack, sign, spin: depot.spin, halos, addresses, plates, hq:{...depot,elevation:heightAt(w,depot.cx,depot.cz)} };
+  return { batches, stack, sign, spin: depot.spin, halos, addresses, plates,dockXs,hq:{...depot,elevation:heightAt(w,depot.cx,depot.cz)} };
 }
 
 function Parcels({ getState, at, sign, spin, width }: {getState:()=>SimState; at: V3; sign:V3; spin:number;width:number}) {
@@ -462,13 +467,14 @@ function Parcels({ getState, at, sign, spin, width }: {getState:()=>SimState; at
   </>;
 }
 
-export default function Town({ world, getState, portal }: { world: World; getState:()=>SimState;portal:RefObject<HTMLElement> }) {
+export default function Town({ world, getState, portal,rollout }: { world: World; getState:()=>SimState;portal:RefObject<HTMLElement>;rollout:RefObject<number> }) {
   const city=useMemo(()=>layout(world),[world]);
   return <group>
     {(Object.keys(city.batches) as Shape[]).map(s=>city.batches[s].length>0&&<Batch key={s} shape={s} parts={city.batches[s]}/>)}
     <Halos items={city.halos}/>
     <Parcels getState={getState} at={city.stack.toArray()} sign={city.sign.toArray()} spin={city.spin} width={1.40*city.hq.sx}/>
     <Headquarters site={city.hq}/>
+    <LoadingDoors site={city.hq} bays={city.dockXs} getState={getState} rollout={rollout}/>
     {city.plates.map(plate=><DistrictPlate key={plate.district} {...plate}/>)}
     <Orders addresses={city.addresses} getState={getState} portal={portal}/>
   </group>;
