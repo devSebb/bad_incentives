@@ -29,3 +29,8 @@ export interface HudSnapshot extends Pick<SimState, "seed" | "tick" | "phase" | 
   history: { tick: number; value: number }[];
 }
 export const policyKey = (s: HudSnapshot) => `${s.seed}/${s.memoTicks.length}/${LEVERS.map(l => s.incentives[l.id]).join("")}`;
+
+export const MEMO_LIMIT = 80; // Includes the opening policy.
+export function canIssuePolicy(live: SimState, opening: boolean) {
+  return live.phase === "running" && (opening ? live.tick === 0 : live.tick > 0 && live.memos.length < MEMO_LIMIT);
+}

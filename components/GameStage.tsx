@@ -8,15 +8,32 @@
  *  ended   → board meeting; submit sends only the memo log, the server re-simulates it.
  */
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Hud from "@/components/hud/Hud";
+import Depot from "@/components/landing/Depot";
 import { createSim, dailySeed, issueMemo, step } from "@/lib/sim";
 import { TICKS_PER_SECOND, type Incentives, type SimState } from "@/lib/sim/types";
 
 const World = dynamic(() => import("@/components/world/World"), { ssr: false });
 
 const todayUTC = () => new Date().toISOString().slice(0, 10);
+
+/** If WebGL is unavailable or the renderer throws, keep the page (and the sim/HUD) alive with a fallback. */
+class WorldBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    console.error("3D world failed to render", error);
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
 const MAX_STEPS_PER_FRAME = 60;
+/** Playtest: the old 10 ticks/s was too fast to follow. 1× = 5 ticks/s (6-minute shift), 3× = 2 minutes. */
+const TICKS_PER_SECOND_AT_1X = TICKS_PER_SECOND / 2;
 
 export default function GameStage({
   renderLanding,
@@ -24,13 +41,12 @@ export default function GameStage({
   /** Renders the landing (hero + sections). Receives the live world to place behind the hero, and the begin action. */
   renderLanding: (props: { stage: ReactNode; onBegin: () => void }) => ReactNode;
 }) {
-  // The date is read on the client only (never during prerender); the attract world switches to today's seed on mount.
-  const [date, setDate] = useState("");
+  // Dates are read on the client only (never during prerender). Each shift freezes its own UTC date at start,
+  // so a shift begun before midnight is filed (and its board shown) under the day it was played.
+  const [runDate, setRunDate] = useState("");
   const simRef = useRef<SimState>(createSim(1, "attract"));
   useEffect(() => {
-    const d = todayUTC();
-    simRef.current = createSim(dailySeed(d), "attract");
-    setDate(d); // eslint-disable-line react-hooks/set-state-in-effect -- one-time client-only init
+    simRef.current = createSim(dailySeed(todayUTC()), "attract");
   }, []);
   const [mode, setMode] = useState<"attract" | "game">("attract");
   const [run, setRun] = useState(0);
@@ -54,7 +70,7 @@ export default function GameStage({
       const dt = Math.min(0.25, (t - last) / 1000);
       last = t;
       if (!pausedRef.current) {
-        acc += dt * TICKS_PER_SECOND * speedRef.current;
+        acc += dt * TICKS_PER_SECOND_AT_1X * speedRef.current;
         let n = 0;
         while (acc >= 1 && n < MAX_STEPS_PER_FRAME) {
           step(simRef.current);
@@ -70,11 +86,13 @@ export default function GameStage({
   }, []);
 
   const startShift = useCallback(() => {
-    simRef.current = createSim(dailySeed(date || todayUTC()), "running");
+    const d = todayUTC();
+    setRunDate(d);
+    simRef.current = createSim(dailySeed(d), "running");
     setSpeed(1);
     setPaused(true); // opening policy is set at 09:00 for free
     setRun((r) => r + 1);
-  }, [date]);
+  }, []);
 
   const onBegin = useCallback(() => {
     window.scrollTo({ top: 0 });
@@ -102,7 +120,7 @@ export default function GameStage({
         const res = await fetch("/api/runs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ nickname, date: date || todayUTC(), memos: s.memos }),
+          body: JSON.stringify({ nickname, date: runDate, memos: s.memos }),
         });
         const data = (await res.json()) as { rank?: number; error?: string };
         if (!res.ok) return { error: data.error ?? "Could not file your shift." };
@@ -111,26 +129,39 @@ export default function GameStage({
         return { error: "Network error. Try again." };
       }
     },
-    [date],
+    [runDate],
   );
 
   const exitGame = useCallback(() => {
-    simRef.current = createSim(dailySeed(date || todayUTC()), "attract");
+    simRef.current = createSim(dailySeed(todayUTC()), "attract");
     setPaused(false);
     setSpeed(1);
     setRun((r) => r + 1);
     setMode("attract");
-  }, [date]);
+  }, []);
 
   if (mode === "attract") {
-    return <>{renderLanding({ stage: <World key={`a${run}`} getState={getState} interactive={false} />, onBegin })}</>;
+    return <>{renderLanding({ stage: (
+        <WorldBoundary key={`a${run}`} fallback={<Depot />}>
+          <World getState={getState} interactive={false} />
+        </WorldBoundary>
+      ), onBegin })}</>;
   }
 
   const atOpening = paused && simRef.current.tick === 0 && simRef.current.phase === "running";
 
   return (
     <div className="fixed inset-0 z-50 bg-[#F7F6F2]">
-      <World key={`g${run}`} getState={getState} interactive />
+      <WorldBoundary
+        key={`g${run}`}
+        fallback={
+          <p className="absolute inset-x-0 top-1/2 text-center font-mono text-xs uppercase tracking-[0.2em] text-[#6E6D72]">
+            3D view unavailable in this browser — the shift still runs.
+          </p>
+        }
+      >
+        <World getState={getState} interactive />
+      </WorldBoundary>
       <Hud
         key={run}
         getState={getState}
@@ -141,6 +172,8 @@ export default function GameStage({
         onMemo={onMemo}
         onRestart={startShift}
         onSubmit={onSubmit}
+        onExit={exitGame}
+        date={runDate}
       />
       {atOpening && (
         <div className="pointer-events-none fixed inset-x-0 top-[18%] z-[60] flex justify-center px-4">

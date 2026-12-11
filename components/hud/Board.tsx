@@ -6,12 +6,13 @@ import type { HudProps } from "./Hud";
 import { cash, number, type HudSnapshot } from "./model";
 import styles from "./hud.module.css";
 
-export function Board({ s, onSubmit, onRestart }: { s: HudSnapshot } & Pick<HudProps, "onSubmit" | "onRestart">) {
+export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot } & Pick<HudProps, "onSubmit" | "onRestart" | "onExit" | "date">) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [receipt, setReceipt] = useState<{ rank?: number } | null>(null);
+  const submitLocked = useRef(false);
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
@@ -19,17 +20,24 @@ export function Board({ s, onSubmit, onRestart }: { s: HudSnapshot } & Pick<HudP
   }, []);
   const send = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || pending || submitted) return;
+    if (!name.trim() || submitLocked.current) return;
+    submitLocked.current = true;
     setPending(true); setFeedback("");
     try {
       const { rank, error } = await onSubmit(name.trim());
-      setFeedback(error || (rank != null ? `Filed. You’re #${rank} on today’s board.` : "Filed on today’s board."));
-      setSubmitted(!error);
+      if (error) {
+        submitLocked.current = false;
+        setFeedback(error);
+      } else {
+        setReceipt({ rank });
+        setFeedback(rank != null ? `Filed. You’re #${rank} on the shift board.` : "Filed on the shift board.");
+      }
     } catch {
+      submitLocked.current = false;
       setFeedback("Couldn’t reach the board. Try again.");
     } finally { setPending(false); }
   };
-  return <dialog ref={dialog} className={styles.board} aria-labelledby="board-title" onCancel={e => e.preventDefault()}>
+  return <dialog ref={dialog} className={styles.board} aria-labelledby="board-title" onCancel={e => { e.preventDefault(); onExit?.(); }}>
     <div className={styles.statusLine}><div className={styles.overline}>Fig. 5 — Board meeting</div><span className={styles.stamp}>Shift closed</span></div>
     <h2 id="board-title" tabIndex={-1} autoFocus>Your robots earned <em><span>{number(s.stats.robotCredits)}</span> credits.</em> Your company {s.ledger.profit >= 0 ? "made" : "lost"} <strong data-loss={s.ledger.profit < 0}><span>{cash(Math.abs(s.ledger.profit))}</span>.</strong></h2>
     <div className={styles.reportGrid}>
@@ -48,11 +56,12 @@ export function Board({ s, onSubmit, onRestart }: { s: HudSnapshot } & Pick<HudP
     })}</div>
     <form onSubmit={send} className={styles.form}>
       <label htmlFor="shift-nickname" className={styles.overline}>Board nickname</label>
-      <div><input id="shift-nickname" autoComplete="nickname" required maxLength={20} placeholder="Your nickname" disabled={pending || submitted} value={name} onChange={e => setName(e.target.value)} />
-        <button className={styles.primary} disabled={!name.trim() || pending || submitted}>{submitted ? "Submitted ✓" : pending ? "Submitting…" : "Submit to today’s board"}</button></div>
+      <div><input id="shift-nickname" autoComplete="nickname" required maxLength={20} placeholder="Your nickname" disabled={pending || !!receipt} value={name} onChange={e => setName(e.target.value)} />
+        <button className={styles.primary} disabled={!name.trim() || pending || !!receipt}>{receipt ? (receipt.rank != null ? `Filed · #${receipt.rank}` : "Filed ✓") : pending ? "Submitting…" : "Submit to today’s board"}</button></div>
       <p role="status">{feedback}</p>
     </form>
-    {submitted && <Leaderboard compact />}
+    {receipt && <Leaderboard compact date={date} />}
     <button className={styles.restart} onClick={onRestart}>Run the shift again <span aria-hidden>↻</span></button>
+    {onExit && <button className={styles.textBtn} onClick={onExit}>Back to the story</button>}
   </dialog>;
 }

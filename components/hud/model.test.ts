@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { createSim } from "../../lib/sim";
-import { cash, policyKey, snapshot } from "./model";
+import { canIssuePolicy, cash, policyKey, snapshot } from "./model";
 
 describe("HUD snapshots", () => {
+  it("never charges a stale opening edit and stops after 79 paid memos", () => {
+    const sim = createSim(7, "running");
+    expect(canIssuePolicy(sim, true)).toBe(true);
+    expect(canIssuePolicy(sim, false)).toBe(false);
+    sim.tick++;
+    expect(canIssuePolicy(sim, true)).toBe(false);
+    sim.memos = Array(79).fill(sim.memos[0]);
+    expect(canIssuePolicy(sim, false)).toBe(true);
+    sim.memos.push(sim.memos[0]);
+    expect(canIssuePolicy(sim, false)).toBe(false);
+  });
   it("rounds both signs consistently without a negative zero", () => {
     expect(cash(-0.5)).toBe("−$1");
     expect(cash(-0.01)).toBe("$0");

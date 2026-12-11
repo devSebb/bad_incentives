@@ -154,6 +154,7 @@
 .form p { margin: 6px 0; font-size: 11px; }
 .restart { width: 100%; border: 1px solid var(--line); padding: 8px; margin-top: 4px; }
 .restart span { margin-left: 8px; }
+.board > .textBtn { display: block; margin: 2px auto 0; padding: 8px; font-size: 12px; }
 @media (max-width: 760px) {
   .root { --edge: 9px; --timelineBottom: max(9px, env(safe-area-inset-bottom)); }
   .brand { top: max(var(--edge), env(safe-area-inset-top)); }

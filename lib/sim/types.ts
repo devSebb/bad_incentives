@@ -86,12 +86,20 @@ export interface House {
   id: number;
   tile: Vec2; // integer tile coords
   district: "near" | "hill"; // hill district = far away, the one cherry-pickers ignore
+  /** Drivable tile in front of the house where robots stop to hand over parcels (robots never enter `tile`). */
+  door?: Vec2;
 }
 
 export interface World {
   size: number; // grid is size × size
   tiles: TileKind[]; // row-major: tiles[y * size + x]
   warehouse: Vec2; // tile of the warehouse door
+  /** Drivable loading-dock tiles outside the warehouse building where robots queue/collect (never inside the building). */
+  docks?: Vec2[];
+  /** Tiles covered by the warehouse building footprint (render only; not drivable). */
+  warehouseFootprint?: Vec2[];
+  /** Reserved non-drivable ground in the town green; keep these lots open for park landscaping. */
+  park?: Vec2[];
   houses: House[];
   chargers: Vec2[];
 }

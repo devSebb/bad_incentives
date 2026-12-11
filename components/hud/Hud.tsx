@@ -6,7 +6,7 @@ import { LEVERS, LOOPHOLES, SHIFT_TICKS, type Incentives, type LoopholeId, type 
 import { Board } from "./Board";
 import { Console } from "./Console";
 import { Ledgers } from "./Ledgers";
-import { cash, clock, policyKey, snapshot, type HudSnapshot } from "./model";
+import { canIssuePolicy, cash, clock, MEMO_LIMIT, policyKey, snapshot, type HudSnapshot } from "./model";
 import styles from "./hud.module.css";
 
 export interface HudProps {
@@ -17,6 +17,8 @@ export interface HudProps {
   onPause: (p: boolean) => void;
   onMemo: (inc: Incentives) => void;
   onRestart: () => void;
+  onExit?: () => void;
+  date?: string;
   onSubmit: (nickname: string) => Promise<{ rank?: number; error?: string }>;
 }
 
@@ -43,7 +45,7 @@ function Timeline({ s, speed, paused, onSpeed, onPause }: { s: HudSnapshot } & P
     </div>
     <div className={styles.transport}><button className={styles.pause} aria-label={paused ? "Resume shift" : "Pause shift"} aria-pressed={paused} onClick={() => onPause(!paused)}>
       <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden>{paused ? <path d="M1 1l10 6-10 6z" /> : <path d="M1 1h3.5v12H1zm6.5 0H11v12H7.5z" />}</svg></button>
-      <div className={styles.speeds} role="group" aria-label="Simulation speed">{[1, 3, 8].map(v => <button key={v} aria-label={`${v} times speed`} aria-pressed={speed === v} onClick={() => onSpeed(v)}>{v}×</button>)}</div>
+      <div className={styles.speeds} role="group" aria-label="Simulation speed">{[1, 2, 3].map(v => <button key={v} aria-label={`${v} times speed`} aria-pressed={speed === v} onClick={() => onSpeed(v)}>{v}×</button>)}</div>
     </div>
   </section>;
 }
@@ -66,7 +68,7 @@ function ToastQueue({ ids }: { ids: LoopholeId[] }) {
   </aside>;
 }
 
-export function Hud({ getState, onMemo, onSubmit, onRestart, ...transport }: HudProps) {
+export function Hud({ getState, onMemo, onSubmit, onRestart, onExit, date, ...transport }: HudProps) {
   const [s, setSnapshot] = useState(() => snapshot(getState()));
   const [open, setOpen] = useState<"policy" | "ledger" | null>(null);
   useEffect(() => {
@@ -78,12 +80,21 @@ export function Hud({ getState, onMemo, onSubmit, onRestart, ...transport }: Hud
     return () => window.clearInterval(timer);
   }, [getState]);
   if (s.phase === "attract") return null;
+  const opening = s.phase === "running" && s.tick === 0;
+  const commitPolicy = (inc: Incentives) => {
+    const live = getState();
+    // Check the live clock/log as a click can occur between two HUD polls.
+    if (!canIssuePolicy(live, opening)) return;
+    onMemo(inc);
+    setSnapshot(prev => snapshot(getState(), prev));
+  };
   return <div className={`${styles.root} font-sans tabular-nums`}>
     <header className={styles.brand}><span className={styles.brandMark} aria-hidden>gd<span>.</span></span><div><b>Goal Diggers</b><span className={styles.overline}>Dispatch operations</span></div></header>
     <section className={`${styles.card} ${styles.console}`} data-open={open === "policy"} aria-label="Incentive console">
       <div className={styles.consoleHead}><div className={styles.overline}>Fig. 2 — Incentives</div><h2>Policy console</h2>
         <div className={styles.grille} aria-hidden /></div>
-      <Console key={policyKey(s)} active={s.incentives} onMemo={onMemo} />
+      <Console key={opening ? "opening" : policyKey(s)} active={s.incentives} opening={opening}
+        atLimit={s.memoTicks.length >= MEMO_LIMIT} onMemo={commitPolicy} />
     </section>
     <div className={styles.rightRail} data-open={open === "ledger"}>
       <section className={`${styles.card} ${styles.events}`} aria-label="Dispatch events"><div className={styles.statusLine}>
@@ -97,7 +108,7 @@ export function Hud({ getState, onMemo, onSubmit, onRestart, ...transport }: Hud
       <button aria-expanded={open === "ledger"} onClick={() => setOpen(open === "ledger" ? null : "ledger")}>Ledger <span>{cash(s.ledger.profit)}</span></button></div>
     <Timeline s={s} {...transport} />
     {s.phase === "running" && <ToastQueue key={s.seed} ids={s.loopholes} />}
-    {s.phase === "ended" && <Board s={s} onSubmit={onSubmit} onRestart={onRestart} />}
+    {s.phase === "ended" && <Board s={s} onSubmit={onSubmit} onRestart={onRestart} onExit={onExit} date={date} />}
   </div>;
 }
 

@@ -23,7 +23,7 @@ type BoardData = {
   loopholes: { loophole: string; runs: number }[];
 };
 type BoardState = { status: "loading" | "error" } | { status: "ready"; data: BoardData };
-type Props = { highlightId?: string; compact?: boolean };
+type Props = { highlightId?: string; compact?: boolean; date?: string };
 
 function Fingerprint({ memos }: { memos: Memo[] }) {
   const final = memos[memos.length - 1]?.incentives;
@@ -81,14 +81,17 @@ export function LeaderboardView({ state, compact, highlightId }: Props & { state
   </section>;
 }
 
-export default function Leaderboard({ highlightId, compact = false }: Props) {
+export default function Leaderboard({ highlightId, compact = false, date }: Props) {
   const [state, setState] = useState<BoardState>({ status: "loading" });
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
       try {
         // The shared board is CDN-cached. A newly filed shift needs a fresh copy.
-        const url = compact ? `/api/runs?fresh=${Date.now()}` : "/api/runs";
+        const query = new URLSearchParams();
+        if (date) query.set("date", date);
+        if (compact) query.set("fresh", String(Date.now()));
+        const url = query.size ? `/api/runs?${query}` : "/api/runs";
         const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error(`Board unavailable (${response.status})`);
         const data: BoardData = await response.json();
@@ -100,6 +103,6 @@ export default function Leaderboard({ highlightId, compact = false }: Props) {
     }
     void load();
     return () => controller.abort();
-  }, [compact]);
+  }, [compact, date]);
   return <LeaderboardView state={state} highlightId={highlightId} compact={compact} />;
 }

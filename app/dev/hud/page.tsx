@@ -5,6 +5,8 @@ import Hud from "@/components/hud/Hud";
 import { createSim, issueMemo, step } from "@/lib/sim";
 import { TICKS_PER_SECOND } from "@/lib/sim/types";
 
+const TICKS_PER_SECOND_AT_1X = TICKS_PER_SECOND / 2;
+
 export default function HudDevPage() {
   const [run, setRun] = useState(0);
   const [sim, setSim] = useState(() => createSim(42, "running"));
@@ -15,7 +17,7 @@ export default function HudDevPage() {
     if (paused) return;
     const timer = window.setInterval(() => {
       for (let i = 0; i < speed; i++) step(sim);
-    }, 1000 / TICKS_PER_SECOND);
+    }, 1000 / TICKS_PER_SECOND_AT_1X);
     return () => window.clearInterval(timer);
   }, [sim, speed, paused]);
   return <main style={{ minHeight: "100dvh", background: "#f7f6f2" }}>
