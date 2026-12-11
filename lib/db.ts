@@ -1,10 +1,9 @@
-// Server-only module: imported exclusively from route handlers (app/api/**).
+import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 /**
- * Supabase is only ever used on the server (route handlers). No keys reach the browser.
- * - read():  anon key, subject to RLS (public select on runs)
- * - write(): service role, used only after the server has re-simulated a run
+ * Runs and their raw memo logs are private. The route handlers use the same
+ * service-role client for reads and writes; no key is needed by the browser.
  */
 function env(name: string): string {
   const v = process.env[name];
@@ -12,22 +11,16 @@ function env(name: string): string {
   return v;
 }
 
-let readClient: SupabaseClient | null = null;
-let writeClient: SupabaseClient | null = null;
+let client: SupabaseClient | null = null;
 
 export function dbRead(): SupabaseClient {
-  readClient ??= createClient(env("SUPABASE_URL"), env("SUPABASE_ANON_KEY"), {
+  client ??= createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
     auth: { persistSession: false },
   });
-  return readClient;
+  return client;
 }
 
-export function dbWrite(): SupabaseClient {
-  writeClient ??= createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
-    auth: { persistSession: false },
-  });
-  return writeClient;
-}
+export const dbWrite = dbRead;
 
 /** The daily shift is keyed by UTC date so everyone worldwide plays the same world on the same day. */
 export function todayUTC(): string {
