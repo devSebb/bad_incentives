@@ -1,7 +1,6 @@
--- The Data API must never expose replay logs or player hashes. Only the server
--- reads these tables, and the public board projects just the final memo.
-drop policy "runs are publicly readable" on public.runs;
-revoke select on public.runs, public.loophole_stats from public, anon, authenticated;
+-- Step 1 of 2 (additive only): new columns, indexes and server-side functions.
+-- Safe to apply while the previous route is still live. The read lockdown is in
+-- 20261211013907_lock_runs.sql, applied only after the new route is deployed.
 
 alter table public.runs
   add column sim_version int not null default 1,
