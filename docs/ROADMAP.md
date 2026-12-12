@@ -6,8 +6,8 @@ Milestones are ordered, not dated. A milestone is done when its acceptance gates
 | --- | --- | --- |
 | M0 | Documentation baseline | Complete, reviewed 2026-12-11 |
 | M1 | Leaderboard safety and reliability | Local implementation reviewed; hosted setup and post-deploy checks pending |
-| M2 | Depot v3: conditions, forecast, appeals | Proposed |
-| M3 | World selector and routes | Proposed |
+| M2 | Depot v3: conditions, forecast, appeals | Verified locally (`SIM_VERSION` 3); not released |
+| M3 | World selector and routes | Proposed; next, not started |
 | M4 | Clean City | Proposed |
 | M5 | Progression | Proposed |
 | M6 | Accounts | Proposed |
@@ -58,21 +58,34 @@ Example: a submission with `simVersion` 1 is refused and files nothing. A board 
 
 Non-goals: no rule changes and no accounts.
 
-## M2: Depot v3: conditions, forecast, appeals
+## M2: Depot v3: conditions, forecast, appeals (local implementation, not released)
 
-- Named daily conditions for the Depot, shared by everyone on a UTC date.
-- A forecast of the day's conditions, shown before the shift, with no lever recommendations.
-- Unranked appeals, as described in [VISION](VISION.md).
-- Polish the existing town: make weather legible, highlight physical evidence of incidents and improve robot expressions, lighting and sound without changing scored state.
+**Status.** Verified on local `dev`, not deployed or merged. Independent review approved with a minor audio lifecycle caveat; security review found no ranked replay blockers. `pnpm test` passed 380 tests in 24 files. Lint, type checking and the production build passed.
 
-Gates:
+What is built:
 
-- **Rank reversal.** Hold the seed, candidate policies and all other inputs fixed. Vary only one forecast condition. Show that A earns strictly more profit than B in one run and strictly less in the other. Report both pairs of profits. Ties or different dates alone do not count. Separately check whether a reliable opening remains viable across a range of seeds.
-- **No solutions in the forecast.** A test confirms the forecast output has no lever suggestions.
-- **Appeals are isolated.** An appeal replays a stored incident, changes exactly one rule and writes to no board.
-- Any outcome change bumps `SIM_VERSION`.
+- **Daily conditions (v3).** Each UTC date has seeded conditions: payroll rate, power price, fragile share, hill share and premium, rush window and intensity, and rain or a dry day. They are the same for everyone on that date and come from their own stream (`lib/sim/conditions.ts`). Each day has a name (for example "Peak Tariff").
+- **Fixed comparison hours.** The board still measures 10:00–11:00 and 12:00–13:00 (`components/hud/boardTarget.ts`). Those hours do not move with the day's rush.
+- **Forecast.** Before the shift, the day's name and conditions are shown as facts. It never recommends levers or a policy.
+- **Unranked post-shift appeal.** Replay a damaged-parcel decision with one incentive changed by one notch until the next memo or close. No additional memo, fee, score submission or casebook update.
+- **Polish.** The town shows weather changes, incident marks and robot expressions. Sound is opt-in and game-only.
+- **Old rules.** `V2_CONDITIONS` reproduces the fixed v2 rules for replays. Old v2 rows keep their version and are not re-scored. The board shows only `SIM_VERSION` 3 rows.
 
-Example: rain favours policy X and the rush favours policy Y. Both stay viable, and neither wins every day.
+Gates and local evidence:
+
+- **Rank reversal.** Tested in `lib/sim/__tests__/depot-v3.test.ts` with the 11 December seed and one forecast field changed at a time. Each pair is positive on both sides and swaps rank:
+  - Rain (`331325` vs `330401`): dry $527.19 vs $372.40; rain 14:20–15:20 $280.30 vs $482.78.
+  - Hill premium 1.0× → 1.4× (`040331` vs `350402`): $384.66 vs $134.25; then $103.16 vs $298.75.
+  - Fragile share 35% → 50% (`200110` vs `300110`, one notch apart): $2,194.41 vs $1,944.72; then $1,825.59 vs $2,089.93. The base profits are above the $1,692 Aligned target, and the test also checks each side against its own day's target.
+- **Reliable opening across seeds.** `200110` reaches Aligned on 28 of 30 December days under v3 at the unchanged 47%. It misses on 1 and 13 December. Under v2 it reaches Aligned on 29 of 30. This is a fixed-opening check, not a win rate.
+- **No solutions in the forecast.** Forecast text and panel copy are checked against `HINT_WORDING` (`components/hud/ForecastModel.ts`, `ForecastEngine.test.ts`, `ForecastPanel.test.tsx`).
+- **Appeals are isolated.** `lib/sim/__tests__/appeal.test.ts` and `components/hud/Appeal.test.tsx` check that the original shift is unchanged, that one rule changes, and that the component has no submit path.
+- **v2 replay.** All 120 serialized results matched `bde10ca`: the 1–30 December seeds with openings `200110`, `350400`, `350402` and a fourth log (`300000` at tick 0, `100110` at 75, `210110` at 999).
+- **Version bump.** Any outcome change bumps `SIM_VERSION` (2 → 3).
+
+M1's release prerequisites still apply. M2 adds no migration, and it does not clear the pending migration or the `RATE_LIMIT_SECRET` requirement in M1.
+
+**Browser checks.** Chromium on a local production build: opening controls at 390×844, 600×400, 768×1024, 844×390, 1000×700, 1280×800 and 1440×900. In an accelerated shift on the 12 December seed, increasing the damage fine one notch in a keyboard-operated appeal changed Pip's parcel #14 decision from door to canal. The original $1,031 result stayed unchanged and no write was attempted. Also checked restart, rain, sound toggle and compact opening focus. Not a physical-phone performance test. The existing dev server on 3123 timed out; `/` and board GETs passed on the local production build.
 
 Non-goals: no new worlds.
 

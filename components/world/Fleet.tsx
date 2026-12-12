@@ -7,7 +7,7 @@ import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { palette as p } from "@/lib/design";
-import type { Mood, Robot, RobotModel, SimState } from "@/lib/sim/types";
+import type { Robot, RobotModel, SimState } from "@/lib/sim/types";
 import { RobotContact } from "./Contact";
 import { heightAt } from "./relief";
 import { activityGlyph, DISPLAY_TPS, glyphs } from "./signals";
@@ -16,13 +16,14 @@ import Battery from "./Battery";
 import RobotCard, {type TrackingCard} from "./RobotCard";
 import { dispatchLane, rolloutPose, ROLLOUT_SECONDS } from "./dispatch";
 import { trackedCardPlacement } from "./framing";
+import { blinks, expression, type Expression } from "./expression";
 
 const wheel = new T.CylinderGeometry(1,1,1,18).rotateZ(Math.PI/2);
 const orb = new T.SphereGeometry(1,12,8);
 const rod = new T.CylinderGeometry(1,1,1,10);
 const shared = new T.MeshLambertMaterial({vertexColors:true});
 const shellCache = new Map<RobotModel,T.BufferGeometry>();
-const faceCache = new Map<Mood,T.CanvasTexture>();
+const faceCache = new Map<Expression,T.CanvasTexture>();
 const stickerGeom = new T.BoxGeometry(.08,.007,.13);
 const cardboard = new T.BoxGeometry(.36,.24,.28);
 const parcelTape = new T.BoxGeometry(.075,.009,.282);
@@ -137,7 +138,7 @@ function shell(model: RobotModel) {
   parts.forEach(g=>g.dispose()); shellCache.set(model,merged); return merged;
 }
 
-function face(mood:Mood) {
+function face(mood:Expression) {
   const old=faceCache.get(mood); if(old) return old;
   const canvas=document.createElement("canvas"); canvas.width=192;canvas.height=94;
   const ctx=canvas.getContext("2d")!;
@@ -154,12 +155,31 @@ function face(mood:Mood) {
     else if(mood==="idle"){ctx.moveTo(x-12,46);ctx.quadraticCurveTo(x,57,x+12,46);ctx.stroke();}
     else if(mood==="happy"){ctx.moveTo(x-13,47);ctx.quadraticCurveTo(x,19,x+13,47);ctx.stroke();}
     else if(mood==="fined"){const s=x<90?1:-1;ctx.moveTo(x-8*s,31);ctx.lineTo(x+7*s,44);ctx.lineTo(x-9*s,55);ctx.stroke();}
+    else if(mood==="charging"){ctx.moveTo(x-13,41);ctx.quadraticCurveTo(x,54,x+13,41);ctx.stroke();}
+    else if(mood==="worried"){
+      const s=x<90?1:-1;
+      ctx.ellipse(x,47,15,17,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle="#405559";ctx.beginPath();ctx.ellipse(x+2*s,41,5.5,7,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#f0fff1";
+      ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(x-15*s,22);ctx.lineTo(x+12*s,12);ctx.stroke();ctx.lineWidth=7;
+    }
+    else if(mood==="wince"){
+      const s=x<90?1:-1;
+      ctx.moveTo(x-14*s,39);ctx.lineTo(x+12*s,47);ctx.moveTo(x-12*s,53);ctx.lineTo(x+4*s,49);ctx.stroke();
+    }
     else{ctx.moveTo(x-10,31);ctx.lineTo(x+10,53);ctx.moveTo(x+10,31);ctx.lineTo(x-10,53);ctx.stroke();}
   }
   if(mood==="tired"){
     ctx.beginPath();ctx.fillStyle="#9cdceb";ctx.moveTo(164,18);ctx.quadraticCurveTo(151,38,164,38);ctx.quadraticCurveTo(175,36,164,18);ctx.fill();
   }
-  ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(90,62);ctx.quadraticCurveTo(96,mood==="happy"?70:64,102,62);ctx.stroke();
+  if(mood==="charging"){
+    ctx.beginPath();ctx.fillStyle="#8fe0a8";
+    ctx.moveTo(170,10);ctx.lineTo(158,29);ctx.lineTo(166,29);ctx.lineTo(162,44);ctx.lineTo(176,23);ctx.lineTo(168,23);ctx.closePath();ctx.fill();
+  }
+  ctx.lineWidth=3;ctx.beginPath();
+  if(mood==="worried"){ctx.moveTo(87,66);ctx.quadraticCurveTo(91.5,60,96,65);ctx.quadraticCurveTo(100.5,70,105,64);}
+  else if(mood==="wince"){ctx.moveTo(84,63);for(let i=1;i<=6;i++)ctx.lineTo(84+i*4.7,i%2?69:63);}
+  else{ctx.moveTo(90,62);ctx.quadraticCurveTo(96,mood==="happy"||mood==="charging"?70:64,102,62);}
+  ctx.stroke();
   const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;faceCache.set(mood,map);return map;
 }
 
@@ -181,8 +201,8 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
   const leader=useRef<HTMLElement>(null);
   const travel=useRef({tick:-1,start:0,duration:1/DISPLAY_TPS,fromX:0,fromZ:0,toX:0,toZ:0,heading:0,
     holdStart:-10,holdX:0,holdZ:0,status:""});
-  const acting=useRef({blinkAt:-1,cycle:0,reaction:-10,sign:0,big:false,shift:-10,deltaTick:-100,angle:0,velocity:0,driving:false,reduced:false});
-  const hover=useRef(false),cardVisible=useRef(false),prevMood=useRef<Mood|null>(null),prevText=useRef(""),initialized=useRef(false);
+  const acting=useRef({blinkAt:-1,cycle:0,reaction:-10,sign:0,big:false,shift:-10,deltaTick:-100,damagedTick:-1,angle:0,velocity:0,driving:false,reduced:false});
+  const hover=useRef(false),cardVisible=useRef(false),prevMood=useRef<Expression|null>(null),prevText=useRef(""),initialized=useRef(false);
   const gl=useThree(s=>s.gl);
   const body=useMemo(()=>shell(initial.model),[initial.model]);
   useEffect(()=>()=>{if(hover.current)gl.domElement.style.removeProperty("cursor");},[gl]);
@@ -204,6 +224,7 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
       for(let i=state.events.length-1;i>=0&&m.tick>=0;i--){
         const e=state.events[i];if(e.tick<=m.tick)break;
         if(e.robotId===r.id&&(e.kind==="delivered"||e.kind==="deliveredDamaged")){
+          if(e.kind==="deliveredDamaged")acting.current.damagedTick=e.tick;
           const pt=e.pos??r.pos;m.holdX=pt.x;m.holdZ=pt.y;m.holdStart=elapsed;break;
         }
       }
@@ -275,11 +296,12 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
       spectacles.current.rotation.z=.14*tap;
     }
     light.current.color.set(r.mood==="stranded"?(Math.sin(t*8)>0?p.loss:"#6d4741"):p[r.model]);
-    if(prevMood.current!==mood){eyes.current.map=face(mood);eyes.current.needsUpdate=true;prevMood.current=mood;}
+    const look=expression(r,reaction?a.sign:0,a.damagedTick);
+    if(prevMood.current!==look){eyes.current.map=face(look);eyes.current.needsUpdate=true;prevMood.current=look;}
     if(a.blinkAt<0)a.blinkAt=elapsed+blinkGap(state.seed,r.id,a.cycle)*.65;
     const blinkTime=elapsed-a.blinkAt;
     if(blinkTime>.17)a.blinkAt=elapsed+blinkGap(state.seed,r.id,++a.cycle);
-    screen.current.scale.y=live&&mood!=="stranded"&&blinkTime>=0&&blinkTime<=.17
+    screen.current.scale.y=live&&blinks(look)&&blinkTime>=0&&blinkTime<=.17
       ?1-.92*Math.sin(blinkTime/.17*Math.PI):1;
     const peek=r.path[1],gaze=peek&&moving?Math.sin(Math.atan2(peek.y-r.pos.y,peek.x-r.pos.x)-heading):0;
     screen.current.position.x+=((live?-.046*gaze:0)-screen.current.position.x)*follow;

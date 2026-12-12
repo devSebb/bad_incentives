@@ -2,9 +2,11 @@
 
 You don't control the robots. You control what they get rewarded for.
 
-In the Depot, eight robots choose deliveries and routes. Set six incentives before
+In the Depot, eight robots choose deliveries and routes. Each day has its own
+conditions, shown as a forecast before the shift. Set six incentives before
 09:00, then spend $25 per policy change. At 17:00, compare what the robots earned
-with what the company made. One shift takes about three minutes at 2×.
+with what the company made. One shift takes about three minutes at 2×. Sound is
+optional and off until you turn it on.
 
 **The Depot is the only playable world today.** [Clean City](docs/WORLDS.md#clean-city)
 is the first planned expansion, not a route you can visit yet.
@@ -56,7 +58,8 @@ interruption or uncertain shutdown can leave a `bi-it-*` folder with `RETAINED.t
 Inspect the report and confirm the cluster has stopped before cleaning up that folder.
 
 `pnpm balance --days 7` compares a fixed policy sample across seven simulated days offline.
-SQL tests are pending (see [ENGINEERING_STANDARDS](docs/ENGINEERING_STANDARDS.md) §3).
+It is a tuning script, not a gate. The SQL suite above is not part of `pnpm test`, and no CI
+workflow runs it (see [ENGINEERING_STANDARDS](docs/ENGINEERING_STANDARDS.md) §1 and §7).
 
 ## Project guide
 

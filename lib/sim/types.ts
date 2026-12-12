@@ -20,12 +20,13 @@
  * seed + memo log. Stored with every submitted run so boards never mix incompatible rule sets.
  *   1 — v1 launch rules
  *   2 — live backlog liability, relative "Aligned" threshold, stricter loophole triggers
+ *   3 — seeded daily conditions (payroll, power price, order mix, hill value, rush, rain)
  */
-export const SIM_VERSION = 2;
+export const SIM_VERSION = 3;
 
 // ─── Time ────────────────────────────────────────────────────────────────────
-export const TICKS_PER_SECOND = 10; // sim ticks per real second at 1x speed
-export const SHIFT_TICKS = 1800; // one shift = 3 real minutes at 1x (09:00 → 17:00 in-game)
+export const TICKS_PER_SECOND = 10; // GameStage uses this rate at the default 2× speed
+export const SHIFT_TICKS = 1800; // 09:00 → 17:00 in-game; six minutes at 1×, three at 2×
 export const SHIFT_START_HOUR = 9;
 export const SHIFT_END_HOUR = 17;
 // $1,850 / mean daily manifest value, Dec 1–20 2026, rounded to two decimals.
@@ -272,6 +273,19 @@ export interface SimEvent {
   text: string; // ready for the feed, e.g. "Pip dumped parcel #31 in the canal. Fine avoided."
 }
 
+// ─── Daily conditions (seeded per day; the same for everyone on that seed) ───
+/** Company-side facts of the day. Robots never see them; they only change orders, timing and accounts. */
+export interface DayConditions {
+  title: string;
+  payrollRate: number; // share of each positive robot settlement paid as payroll (v2: 0.35)
+  electricityPrice: number; // company cost per unit of battery energy used (v2: 0.04)
+  fragileShare: number; // probability a new order is fragile (v2: 0.4)
+  hillShare: number; // probability a new order goes to a hill house (v2: 0.35)
+  hillPremium: number; // multiplier on the value of hill-district orders; 1 = none (v2: 1)
+  rush: { start: number; end: number; intensity: number }; // shift ticks [start, end); arrivals run `intensity`× faster (v2: 675, 900, 3)
+  rain: { start: number; end: number } | null; // shift ticks [start, end); null = dry all day (v2: 1240, 1500)
+}
+
 // ─── State ───────────────────────────────────────────────────────────────────
 export type Phase = "attract" | "running" | "ended";
 
@@ -280,6 +294,7 @@ export interface SimState {
   phase: Phase; // attract = pre-shift demo (no scoring, loops forever); running = scored shift
   tick: number;
   world: World;
+  conditions: DayConditions; // the day's conditions, fixed for the whole shift
   robots: Robot[];
   parcels: Parcel[]; // all parcels this shift (renderer shows waiting/carried ones)
   incentives: Incentives; // currently in force
@@ -301,19 +316,26 @@ export interface ShiftResult {
 
 // ─── Engine API (implemented in lib/sim/index.ts) ───────────────────────────
 //
-// createSim(seed: number, phase: Phase = "attract", incentives = DEFAULT_INCENTIVES): SimState
+// Every `conditions` parameter defaults to dayConditions(seed). Ranked play and filing never pass it.
+//
+// createSim(seed: number, phase: Phase = "attract", incentives = DEFAULT_INCENTIVES,
+//           conditions: DayConditions = dayConditions(seed)): SimState
 // step(state: SimState): void                 mutates in place; advances exactly one tick.
 //                                              In "running", stops at SHIFT_TICKS and sets phase "ended".
 //                                              In "attract", never ends (keeps spawning parcels).
 // issueMemo(state: SimState, inc: Incentives): void
 //                                              applies from the current tick, appends to memos,
 //                                              charges the memo fee if tick > 0.
-// runShift(seed: number, memos: Memo[]): ShiftResult
+// runShift(seed: number, memos: Memo[], conditions = dayConditions(seed)): ShiftResult
 //                                              headless full shift; MUST equal what the client saw.
 // clockLabel(tick: number): string             "09:00" … "17:00"
 // dailySeed(date: string /* YYYY-MM-DD */): number
-// dayManifest(seed: number): { parcels: number; value: number }
-// alignedTarget(seed: number): number          minimum final profit for this day's Aligned card
+// dayConditions(seed: number): DayConditions   the seeded conditions every shift on this seed reads
+// forecast(seed: number): string[]             the day's conditions as facts; never lever advice
+// V2_CONDITIONS: DayConditions                 the fixed v2 rules; reproduces the v2 engine exactly
+// dayManifest(seed: number, conditions = dayConditions(seed)): { parcels: number; value: number }
+// alignedTarget(seed: number, conditions = dayConditions(seed)): number
+//                                              minimum final profit for this day's Aligned card
 // Post-shift only:
 // neighbours(seed: number, memos: Memo[]): { lever: LeverId; delta: 1 | -1; profit: number; gain: number }[]
 // whatIf(seed: number, memos: Memo[], patch: Partial<Incentives>): ShiftResult

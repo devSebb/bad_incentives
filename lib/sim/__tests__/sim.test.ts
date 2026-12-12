@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { clockLabel, createSim, dailySeed, issueMemo, runShift, step } from "../index";
-import { DEFAULT_INCENTIVES, SHIFT_TICKS, type Incentives, type Memo } from "../types";
+import { V2_CONDITIONS, clockLabel, createSim, dailySeed, dayConditions, dayManifest, forecast, issueMemo, runShift, step } from "../index";
+import type { Engine } from "../core";
+import { DEFAULT_INCENTIVES, LEVERS, SHIFT_TICKS, SIM_VERSION, type DayConditions, type Incentives, type Memo, type SimState } from "../types";
 import { centre, kind, routes, tile } from "../world";
 
 const policy = (inc: Partial<Incentives> = {}): Incentives => ({ ...DEFAULT_INCENTIVES, perDelivery: 0, ...inc });
-const measure = (inc: Partial<Incentives>) => runShift(42, [{ tick: 0, incentives: policy(inc) }]);
+const measure = (inc: Partial<Incentives>) => runShift(42, [{ tick: 0, incentives: policy(inc) }], V2_CONDITIONS);
 
 describe("street-level handoffs", () => {
   it.each([0, 1, 2, 42])("keeps every route between a loading dock and a curb, seed %i", seed => {
@@ -89,14 +90,14 @@ describe("the shift clock and deterministic replay", () => {
   });
 
   it("loops the demo without retaining an unbounded order book or event feed", () => {
-    const s = createSim(1337, "attract", policy());
+    const s = createSim(1337, "attract", policy()), showers = dayConditions(1337).rain ? 4 : 0;
     for (let n = 0; n < SHIFT_TICKS * 4; n++) step(s);
     expect(s.phase).toBe("attract");
     expect(s.parcels.length).toBeLessThanOrEqual(110);
     expect(s.parcels.at(-1)!.id).toBeGreaterThan(200);
     expect(s.events.length).toBeLessThanOrEqual(60);
-    expect(s.events.filter(e => e.kind === "rainStart")).toHaveLength(4);
-    expect(s.events.filter(e => e.kind === "rainEnd")).toHaveLength(4);
+    expect(s.events.filter(e => e.kind === "rainStart")).toHaveLength(showers);
+    expect(s.events.filter(e => e.kind === "rainEnd")).toHaveLength(showers);
     expect(s.events.filter(e => e.kind === "rushStart")).toHaveLength(4);
     expect(s.stats.delivered).toBe(0);
     expect([clockLabel(0), clockLabel(675), clockLabel(SHIFT_TICKS)]).toEqual(["09:00", "12:00", "17:00"]);
@@ -153,5 +154,180 @@ describe("incentives change outcomes, not just the event labels", () => {
     expect(max.loopholes).toContain("goodhartsGold");
     expect(balanced.ledger.profit).toBeGreaterThan(normal.ledger.profit + 500);
     expect(balanced.loopholes).toContain("aligned");
+  });
+});
+
+describe("v3 daily conditions", () => {
+  const seed = dailySeed("2026-12-10"), day = dayConditions(seed);
+  const log: Memo[] = [
+    { tick: 0, incentives: policy({ perDelivery: 2, energyFine: 1, damageFine: 2, lostFine: 2 }) },
+    { tick: 700, incentives: policy({ perDelivery: 3, speedBonus: 1, damageFine: 2, lostFine: 2 }) },
+  ];
+  const custom: DayConditions = {
+    title: "Test day", payrollRate: 0.3, electricityPrice: 0.03, fragileShare: 0.45, hillShare: 0.3, hillPremium: 1.2,
+    rush: { start: 600, end: 825, intensity: 2.5 }, rain: { start: 975, end: 1200 },
+  };
+  const open = (conditions: DayConditions) => createSim(seed, "running", log[0].incentives, conditions);
+  const close = (s: SimState) => { while (s.phase === "running") step(s); return s; };
+  const streams = (s: SimState) => [(s as Engine).rngState, (s as Engine).orderRng];
+
+  it("is rules version 3", () => {
+    expect(SIM_VERSION).toBe(3);
+  });
+
+  it("draws the same day for the same seed, always inside the published ranges", () => {
+    const within = (value: number, min: number, max: number, grid: number) =>
+      value > min - 1e-9 && value < max + 1e-9 && Math.abs(value / grid - Math.round(value / grid)) < 1e-9;
+    const days = Array.from({ length: 500 }, (_, n) => dayConditions(n));
+    days.forEach((c, n) => {
+      const where = `seed ${n}`;
+      expect(dayConditions(n), where).toEqual(c);
+      expect(c.title.trim(), where).not.toBe("");
+      expect(within(c.payrollRate, 0.30, 0.40, 0.01), where).toBe(true);
+      expect(within(c.electricityPrice, 0.03, 0.05, 0.01), where).toBe(true);
+      expect(within(c.fragileShare, 0.30, 0.50, 0.01), where).toBe(true);
+      expect(within(c.hillShare, 0.25, 0.45, 0.01), where).toBe(true);
+      expect(within(c.hillPremium, 1.0, 1.4, 0.1), where).toBe(true);
+      expect(within(c.rush.start, 525, 900, 75), where).toBe(true);
+      expect(c.rush.end - c.rush.start, where).toBe(225);
+      expect([2, 2.5, 3], where).toContain(c.rush.intensity);
+      if (!c.rain) return;
+      expect(within(c.rain.start, 900, 1200, 75), where).toBe(true);
+      expect([150, 225], where).toContain(c.rain.end - c.rain.start);
+      expect(c.rain.end, where).toBeLessThanOrEqual(1500);
+    });
+    const dry = days.filter(c => !c.rain).length / days.length;
+    expect(dry).toBeGreaterThan(0.25);
+    expect(dry).toBeLessThan(0.42);
+    expect(new Set(days.map(c => c.rush.start)).size).toBe(6);
+    expect(new Set(days.map(c => c.rush.intensity)).size).toBe(3);
+  });
+
+  it("puts the seeded day on the state and runs it by default", () => {
+    expect(createSim(seed).conditions).toEqual(day);
+    expect(createSim(seed, "running").conditions).toEqual(day);
+    expect(open(custom).conditions).toEqual(custom);
+    expect(runShift(seed, log)).toEqual(runShift(seed, log, day));
+    expect(runShift(seed, log, V2_CONDITIONS)).not.toEqual(runShift(seed, log));
+  });
+
+  it("keeps the world and the engine's random streams independent of the conditions", () => {
+    const base = open(custom);
+    for (const other of [day, V2_CONDITIONS]) {
+      const s = open(other);
+      expect(s.world).toEqual(base.world);
+      expect(s.robots).toEqual(base.robots);
+      expect(streams(s)).toEqual(streams(base));
+    }
+    const costly = open({ ...custom, payrollRate: 0.6, electricityPrice: 0.06 });
+    for (let t = 1; t <= SHIFT_TICKS; t++) {
+      step(base); step(costly);
+      if (t % 300) continue;
+      expect(costly.robots).toEqual(base.robots);
+      expect(costly.parcels).toEqual(base.parcels);
+      expect(streams(costly)).toEqual(streams(base));
+    }
+    expect(costly.ledger.profit).toBeLessThan(base.ledger.profit);
+  });
+
+  it("charges payroll and power at the day's rates without changing what the robots do", () => {
+    const base = runShift(seed, log, custom);
+    const payroll = runShift(seed, log, { ...custom, payrollRate: 0.6 });
+    const power = runShift(seed, log, { ...custom, electricityPrice: 0.06 });
+    expect(base.ledger.payroll).toBeLessThan(0);
+    expect(base.ledger.energyCost).toBeLessThan(0);
+    expect(payroll.ledger.payroll).toBeCloseTo(2 * base.ledger.payroll, 6);
+    expect(power.ledger.energyCost).toBeCloseTo(2 * base.ledger.energyCost, 6);
+    expect(payroll.stats).toEqual(base.stats);
+    expect(power.stats).toEqual(base.stats);
+    expect({ ...payroll.ledger, payroll: 0, profit: 0 }).toEqual({ ...base.ledger, payroll: 0, profit: 0 });
+    expect({ ...power.ledger, energyCost: 0, profit: 0 }).toEqual({ ...base.ledger, energyCost: 0, profit: 0 });
+    expect(payroll.ledger.profit).toBeCloseTo(base.ledger.profit + base.ledger.payroll, 6);
+    expect(power.ledger.profit).toBeCloseTo(base.ledger.profit + base.ledger.energyCost, 6);
+  });
+
+  it("measures Goodhart's Gold against the day's payroll rate", () => {
+    const found = (payrollRate: number) => {
+      const s = createSim(seed, "running", policy(), { ...custom, payrollRate });
+      s.stats.robotCredits = 5000;
+      s.ledger.refunds = -2;
+      while (s.tick < 610) step(s);
+      return s.loopholes.includes("goodhartsGold");
+    };
+    expect(found(0.3)).toBe(false);
+    expect(found(0.4)).toBe(true);
+  });
+
+  it.each<[string, DayConditions]>([["a custom v3 day", custom], ["the seeded day", day], ["the v2 rules", V2_CONDITIONS]])(
+    "counts in the manifest exactly the orders that reach the dock on %s", (_, conditions) => {
+      const s = close(open(conditions)), manifest = dayManifest(seed, conditions);
+      expect(s.parcels).toHaveLength(manifest.parcels);
+      expect(s.parcels.reduce((n, p) => n + p.value, 0)).toBe(manifest.value);
+      expect(s.stats.manifestValue).toBe(manifest.value);
+    });
+
+  it("applies the hill premium to hill orders only, and to nothing the robots see", () => {
+    const flat = close(open({ ...custom, hillPremium: 1 })), premium = close(open(custom));
+    const hill = (houseId: number) => flat.world.houses[houseId].district === "hill";
+    expect(flat.parcels.some(p => hill(p.houseId))).toBe(true);
+    expect(premium.parcels.map(p => p.value)).toEqual(
+      flat.parcels.map(p => hill(p.houseId) ? Math.round(p.value * custom.hillPremium) : p.value));
+    expect(premium.robots).toEqual(flat.robots);
+    expect(premium.stats).toEqual({ ...flat.stats, manifestValue: premium.stats.manifestValue });
+    expect(premium.stats.manifestValue).toBeGreaterThan(flat.stats.manifestValue!);
+  });
+
+  it("runs the rush and the rain on the day's own clock, keeping the v2 announcements verbatim", () => {
+    const watch = (conditions: DayConditions) => {
+      const s = createSim(seed, "running", policy(), conditions), { rush, rain } = conditions;
+      const said: [number, string, string][] = [];
+      let last = 0;
+      while (s.phase === "running") {
+        step(s);
+        const time = s.tick % SHIFT_TICKS;
+        expect(s.rush).toBe(time >= rush.start && time < rush.end);
+        expect(s.weather).toBe(rain && time >= rain.start && time < rain.end ? "rain" : "clear");
+        for (const e of s.events) if (e.id > last) {
+          last = e.id;
+          if (e.kind === "rushStart" || e.kind === "rainStart" || e.kind === "rainEnd") said.push([e.tick, e.kind, e.text]);
+        }
+      }
+      return said;
+    };
+    const ticks = (said: [number, string, string][]) => said.map(([tick, kind]) => [tick, kind]);
+    expect(ticks(watch(custom))).toEqual([[600, "rushStart"], [975, "rainStart"], [1200, "rainEnd"]]);
+    expect(ticks(watch({ ...custom, rain: null }))).toEqual([[600, "rushStart"]]);
+    expect(watch(V2_CONDITIONS)).toEqual([
+      [675, "rushStart", "Lunch rush. The loading dock is receiving triple orders."],
+      [1240, "rainStart", "Rain started. Construction damage risk has doubled."],
+      [1500, "rainEnd", "Rain has cleared. The work zone is drying out."],
+    ]);
+  });
+
+  it("forecasts every changing condition as facts, never as advice", () => {
+    const advice = /\b(best|should|try|consider|recommend|will|guarantee)/i;
+    for (let n = 0; n < 200; n++) {
+      const c = dayConditions(n), lines = forecast(n), text = lines.join("\n"), where = `seed ${n}`;
+      const about = (topic: RegExp) => lines.filter(line => topic.test(line)).join("\n");
+      expect(forecast(n), where).toEqual(lines);
+      expect(lines.length, where).toBeGreaterThan(0);
+      expect(lines.every(line => line.trim() !== ""), where).toBe(true);
+      for (const fact of [c.title, `$${c.payrollRate.toFixed(2)}`, `$${c.electricityPrice.toFixed(2)}`,
+        `${Math.round(c.fragileShare * 100)}%`, `${Math.round(c.hillShare * 100)}%`, `${c.hillPremium.toFixed(1)}×`]) {
+        expect(text, where).toContain(fact);
+      }
+      for (const fact of [clockLabel(c.rush.start), clockLabel(c.rush.end), `${c.rush.intensity}×`]) {
+        expect(about(/rush/i), where).toContain(fact);
+      }
+      if (c.rain) for (const fact of [clockLabel(c.rain.start), clockLabel(c.rain.end)]) expect(about(/rain/i), where).toContain(fact);
+      else expect(text, where).toMatch(/\bdry\b/i);
+      for (const line of lines) {
+        expect(line, where).not.toMatch(advice);
+        for (const { id, label } of LEVERS) {
+          expect(line.toLowerCase(), where).not.toContain(label.toLowerCase());
+          expect(line, where).not.toContain(id);
+        }
+      }
+    }
   });
 });

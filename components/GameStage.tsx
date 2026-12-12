@@ -9,6 +9,9 @@
  */
 import dynamic from "next/dynamic";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { openShift } from "@/components/hud/ForecastModel";
+import { ForecastPanel, type ForecastData } from "@/components/hud/ForecastPanel";
+import forecastStyles from "@/components/hud/ForecastPanel.module.css";
 import Hud from "@/components/hud/Hud";
 import styles from "@/components/hud/hud.module.css";
 import { getPlayerId, type Filing } from "@/components/hud/player";
@@ -64,6 +67,7 @@ export default function GameStage({ renderLanding }: GameStageProps) {
   const [speed, setSpeed] = useState(1);
   const [paused, setPaused] = useState(false);
   const [atOpening, setAtOpening] = useState(false);
+  const [dayForecast, setDayForecast] = useState<ForecastData | null>(null);
   const onPause = useCallback((pause: boolean) => {
     setPaused(pause);
     if (!pause) setAtOpening(false);
@@ -122,8 +126,10 @@ export default function GameStage({ renderLanding }: GameStageProps) {
 
   const startShift = useCallback(() => {
     const d = todayUTC();
+    const shift = openShift(d);
     setRunDate(d);
-    simRef.current = createSim(dailySeed(d), "running");
+    simRef.current = shift.sim;
+    setDayForecast(shift.forecast);
     setSpeed(2); // 2× = the 3-minute shift the copy promises; 1× is there for players who want to study it
     setPaused(true); // opening policy is set at 09:00 for free
     setAtOpening(true);
@@ -204,7 +210,7 @@ export default function GameStage({ renderLanding }: GameStageProps) {
           </p>
         }
       >
-        <World getState={getState} interactive />
+        <World getState={getState} interactive className={atOpening ? styles.briefingWorld : undefined} />
       </WorldBoundary>
       <Hud
         key={run}
@@ -222,20 +228,17 @@ export default function GameStage({ renderLanding }: GameStageProps) {
       <div className="pointer-events-none fixed bottom-[104px] left-[328px] z-[55] hidden origin-bottom-left scale-90 xl:block">
         <Legend />
       </div>
-      {atOpening && (
-        <div className={`pointer-events-none fixed inset-x-0 top-[18%] ${styles.openingLayer} flex justify-center px-4`}>
-          <div className="pointer-events-auto max-w-md rounded-2xl border border-[#DEDBD3] bg-[#F7F6F2]/90 px-6 py-5 text-center shadow-[0_20px_60px_-30px_rgba(23,23,27,0.35)] backdrop-blur">
-            <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#6E6D72]">09:00 · Depot opening</p>
-            <p className="mt-2 text-lg leading-snug text-[#17171B]">
-              Set your opening incentives. They&apos;re free before the clock starts — every memo after costs $25.
-            </p>
+      {atOpening && dayForecast && (
+        <div className={`${forecastStyles.layer} ${styles.openingLayer}`}>
+          <ForecastPanel {...dayForecast}>
+            <p>Set your opening incentives. Free until the clock starts; each memo after costs $25.</p>
             <button
               onClick={() => onPause(false)}
               className="mt-4 rounded-full bg-[#17171B] px-5 py-2.5 text-sm font-medium text-[#F7F6F2] transition hover:scale-[1.03] active:scale-95"
             >
               Open the depot ▶
             </button>
-          </div>
+          </ForecastPanel>
         </div>
       )}
       <button

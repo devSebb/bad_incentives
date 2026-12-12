@@ -35,6 +35,15 @@ describe("HUD snapshots", () => {
     expect(snapshot(createSim(42, "running"), next).pins).toEqual({});
   });
 
+  it("shares the shift's conditions by reference across polls", () => {
+    const sim = createSim(7, "running");
+    const first = snapshot(sim);
+    sim.tick++;
+    expect(first.conditions).toBeDefined();
+    expect(first.conditions).toBe(sim.conditions);
+    expect(snapshot(sim, first).conditions).toBe(sim.conditions);
+  });
+
   it("retains a draft while time advances but resets it when the opening memo changes", () => {
     const sim = createSim(7, "running");
     const key = policyKey(snapshot(sim));

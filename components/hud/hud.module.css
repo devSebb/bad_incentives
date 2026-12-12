@@ -107,8 +107,13 @@
 .trackBox { flex: 1; min-width: 0; padding: 10px 0 0; }
 .track { position: relative; height: 12px; border: 1px solid var(--line); background: repeating-linear-gradient(90deg,#c9c6bd 0 1px,transparent 1px 3.125%), #eae8e1; border-radius: 2px; }
 .band { position: absolute; inset-block: 0; background: #dac896b3; }
-.band:nth-child(2) { background: #bcd5e0bf; }
+.band[data-lane="rain"] { background: repeating-linear-gradient(135deg, #9fc3d4bf 0 2px, #d2e3ebbf 2px 5px); }
 .band span { position: absolute; white-space: nowrap; left: 2px; bottom: 14px; font: normal 8px var(--mono); text-transform: uppercase; letter-spacing: .03em; color: var(--mid); }
+.band span[data-align="end"] { left: auto; right: 2px; }
+/* Overlapping rush and rain split the track height; captions stay on one line above it (ForecastModel.trackBands). */
+.band[data-row="0"] { bottom: 50%; }
+.band[data-row="1"] { top: 50%; }
+.band[data-row="0"] span { bottom: 9px; }
 .elapsed { position: absolute; inset-block: 0; background: #302e2a1f; transition: width .1s linear; }
 .memoPin, .discoveryPin, .head { position: absolute; }
 .memoPin { bottom: -3px; width: 2px; height: 7px; background: var(--ink); }
@@ -124,7 +129,7 @@
 .speeds button { height: 25px; border: 0; }
 .speeds button[aria-pressed="true"] { background: var(--ink); color: white; }
 .mobileTabs { display: none; }
-/* GameStage's "09:00 · Depot opening" callout: above the HUD (.root, z 20) on desktop. */
+/* GameStage's "09:00 · Depot opening" forecast card: above the HUD (.root, z 20) on desktop. */
 .openingLayer { z-index: 60; }
 .stamp { font: 500 9px var(--mono); padding: 3px 5px; border: 1px solid currentColor; border-radius: 3px; }
 .board { position: fixed; inset: 0; margin: auto; width: min(590px, calc(100vw - 28px)); max-height: min(90dvh, 870px); overflow-y: auto; padding: clamp(18px, 3vw, 30px); color: var(--ink); background: #f7f6f2; backdrop-filter: none; }
@@ -163,6 +168,7 @@
   .root { --edge: 9px; --timelineBottom: max(9px, env(safe-area-inset-bottom)); }
   /* Compact: below the HUD, so an open panel (and the tabs) take the hits over the callout. */
   .openingLayer { z-index: 19; }
+  .briefingWorld > button { visibility: hidden; } /* Keep the covered sound toggle out of the tab order until play. */
   .brand { top: max(var(--edge), env(safe-area-inset-top)); }
   /* An open panel sits 135px above the timeline's base (clear of the tabs) and stops 8px under the 47px brand.
      Tablets and landscape open it as a left column, leaving the map free; keep in step with
@@ -187,6 +193,7 @@
   .clockBox time { font-size: 19px; }
   .trackBox { grid-row: 2; grid-column: 1 / -1; padding-top: 5px; }
   .band span { font-size: 7px; bottom: 11px; }
+  .band[data-row="0"] span { bottom: 8px; }
   .track { height: 8px; }
   .transport { grid-row: 1; grid-column: 2; }
   .hours { margin-top: 3px; }

@@ -1,19 +1,29 @@
 import { ROBOT_NAMES } from "../design";
-import { DEFAULT_INCENTIVES, SHIFT_TICKS, type Incentives, type Memo, type Parcel, type Phase, type ShiftResult, type SimState } from "./types";
-import { type Driver, type Engine, DOOR, LOAD, FIRST_SPAWN, OVERNIGHT, bookedProfit, burn, dayManifest, discover, event, gameMinutes, nextSpawnTick, pay, profit, random, risk, rushAt, seedStreams, settle, spawn, speed, targetForValue } from "./core";
+import { DEFAULT_INCENTIVES, SHIFT_TICKS, type DayConditions, type Incentives, type Memo, type Parcel, type Phase, type ShiftResult, type SimState } from "./types";
+import { type Driver, type Engine, DOOR, LOAD, FIRST_SPAWN, OVERNIGHT, alignedTarget as targetFor, bookedProfit, burn, dayManifest as manifestFor, discover, event, gameMinutes, nextSpawnTick, pay, profit, random, risk, rushAt, seedStreams, settle, spawn, speed, targetForValue } from "./core";
+import { dayConditions } from "./conditions";
 import { decide, park, reconsider } from "./decide";
 import { buildWorld, centre, kind, parcelDock } from "./world";
 
-export { alignedTarget, dayManifest } from "./core";
+export { V2_CONDITIONS, clockLabel, dayConditions, forecast } from "./conditions";
 export { neighbours, whatIf } from "./coach";
 
-export function createSim(seed: number, phase: Phase = "attract", incentives: Incentives = DEFAULT_INCENTIVES): SimState {
+export function dayManifest(seed: number, conditions: DayConditions = dayConditions(seed)): { parcels: number; value: number } {
+  return manifestFor(seed, conditions);
+}
+export function alignedTarget(seed: number, conditions: DayConditions = dayConditions(seed)): number {
+  return targetFor(seed, conditions);
+}
+
+export function createSim(seed: number, phase: Phase = "attract", incentives: Incentives = DEFAULT_INCENTIVES,
+  conditions: DayConditions = dayConditions(seed)): SimState {
   const streams = seedStreams(seed);
   const world = buildWorld(() => random(streams));
   const docks = world.docks!;
   const bays = [...docks, ...docks.map(({ x, y }) => ({ x, y: y + 1 }))];
   const s: Engine = {
     ...streams, seed, phase, tick: 0, world, rush: false, weather: "clear",
+    conditions: { ...conditions, rush: { ...conditions.rush }, rain: conditions.rain && { ...conditions.rain } },
     robots: ROBOT_NAMES.map((name, id) => ({
       id, name, model: id < 3 ? "sprinter" : id < 6 ? "clerk" : "gambler",
       pos: centre(bays[id]), heading: 0, activity: "idle", carrying: null, battery: 88 + id,
@@ -24,7 +34,7 @@ export function createSim(seed: number, phase: Phase = "attract", incentives: In
     ledger: { revenue: 0, refunds: 0, lostValue: 0, lateFees: 0, expired: 0, energyCost: 0, towFees: 0, payroll: 0, memoFees: 0, profit: 0 },
     stats: { delivered: 0, deliveredIntact: 0, deliveredDamaged: 0, lost: 0, late: 0, expired: 0, strandings: 0,
       hillDeliveries: 0, nearDeliveries: 0, idleRobotTicks: 0, robotCredits: 0, memos: 0,
-      ...(phase === "running" && { manifestValue: dayManifest(seed).value }) },
+      ...(phase === "running" && { manifestValue: dayManifest(seed, conditions).value }) },
     incentives: { ...incentives }, memos: [{ tick: 0, incentives: { ...incentives } }],
     parcels: [], events: [], loopholes: [], nextEvent: 0, nextParcel: 1, smashed: 0, nextSpawn: FIRST_SPAWN,
   };
@@ -103,7 +113,7 @@ function drive(s: Engine, r: Driver, p?: Parcel) {
     if (dist > 1e-8) r.pos = { x: r.pos.x + dx * travel / dist, y: r.pos.y + dy * travel / dist };
     const energy = travel * burn(r.pace);
     r.battery = Math.max(0, r.battery - energy); r.meter -= energy * s.incentives.energyFine * pay.energy;
-    s.ledger.energyCost -= energy * 0.04;
+    s.ledger.energyCost -= energy * s.conditions.electricityPrice;
     if (p) { r.meter += travel * s.incentives.distancePay * pay.distance; p.pos = { ...r.pos }; }
     if (r.battery < 1e-8) {
       if (kind(s.world, r.pos) !== "charger") { strand(s, r, p); return; }
@@ -167,7 +177,7 @@ function detect(s: Engine) {
   if (waiting.length && s.incentives.energyFine && idle.length >= 6) discover(s, "powerSaving");
   if (!s.stats.hillDeliveries && s.stats.nearDeliveries >= 6 &&
     waiting.some(p => s.world.houses[p.houseId].district === "hill" && s.tick - p.createdTick > 300)) discover(s, "cherryPicking");
-  if (s.tick > 600 && s.stats.robotCredits * 0.35 > 1750 && bookedProfit(s) < 0) discover(s, "goodhartsGold");
+  if (s.tick > 600 && s.stats.robotCredits * s.conditions.payrollRate > 1750 && bookedProfit(s) < 0) discover(s, "goodhartsGold");
 }
 
 function finish(s: Engine) {
@@ -180,7 +190,7 @@ function finish(s: Engine) {
   }
   s.ledger.backlog = 0;
   s.phase = "ended"; profit(s); detect(s);
-  if (s.ledger.profit >= targetForValue(s.stats.manifestValue ?? dayManifest(s.seed).value)) discover(s, "aligned");
+  if (s.ledger.profit >= targetForValue(s.stats.manifestValue ?? dayManifest(s.seed, s.conditions).value)) discover(s, "aligned");
   event(s, "shiftEnd", `Shift closed. ${s.stats.deliveredIntact} intact deliveries; ${s.stats.expired} orders expired.`);
 }
 
@@ -188,11 +198,12 @@ export function step(state: SimState): void {
   const s = state as Engine;
   if (s.phase === "ended") return;
   s.tick++;
-  const time = s.tick % SHIFT_TICKS;
-  s.rush = rushAt(s.tick); s.weather = time >= 1240 && time < 1500 ? "rain" : "clear";
-  if (time === 675) event(s, "rushStart", "Lunch rush. The loading dock is receiving triple orders.");
-  if (time === 1240) event(s, "rainStart", "Rain started. Construction damage risk has doubled.");
-  if (time === 1500) event(s, "rainEnd", "Rain has cleared. The work zone is drying out.");
+  const time = s.tick % SHIFT_TICKS, { rush, rain } = s.conditions;
+  s.rush = rushAt(s.tick, s.conditions); s.weather = rain && time >= rain.start && time < rain.end ? "rain" : "clear";
+  if (time === rush.start) event(s, "rushStart", `Lunch rush. The loading dock is receiving ${
+    rush.intensity === 3 ? "triple" : rush.intensity === 2 ? "double" : `${rush.intensity}×`} orders.`);
+  if (time === rain?.start) event(s, "rainStart", "Rain started. Construction damage risk has doubled.");
+  if (time === rain?.end) event(s, "rainEnd", "Rain has cleared. The work zone is drying out.");
   if (s.tick >= s.nextSpawn) {
     if (s.phase === "attract" && s.parcels.length >= 110) {
       const live = s.parcels.filter(p => p.state === "waiting" || p.state === "carried");
@@ -208,20 +219,14 @@ export function step(state: SimState): void {
   if (s.phase === "running" && s.tick >= SHIFT_TICKS) finish(s);
 }
 
-export function runShift(seed: number, memos: Memo[]): ShiftResult {
-  const s = createSim(seed, "running", memos[0]?.incentives ?? DEFAULT_INCENTIVES);
+export function runShift(seed: number, memos: Memo[], conditions: DayConditions = dayConditions(seed)): ShiftResult {
+  const s = createSim(seed, "running", memos[0]?.incentives ?? DEFAULT_INCENTIVES, conditions);
   let next = 1;
   while (s.phase !== "ended") {
     while (next < memos.length && memos[next].tick === s.tick) issueMemo(s, memos[next++].incentives);
     step(s);
   }
   return { seed, ledger: s.ledger, stats: s.stats, loopholes: s.loopholes };
-}
-
-export function clockLabel(tick: number): string {
-  const shiftTick = tick > SHIFT_TICKS ? 1 + (tick - 1) % SHIFT_TICKS : Math.max(0, tick);
-  const mins = 9 * 60 + Math.floor(480 * shiftTick / SHIFT_TICKS);
-  return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
 }
 
 export function dailySeed(date: string): number {

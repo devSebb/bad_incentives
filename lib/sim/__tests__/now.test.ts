@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { alignedTarget, createSim, dailySeed, dayManifest, neighbours, runShift, step, whatIf } from "../index";
-import { ALIGNED_SHARE, LEVERS, SHIFT_TICKS, type Incentives, type Memo } from "../types";
+import { V2_CONDITIONS, alignedTarget, createSim, dailySeed, dayManifest, neighbours, runShift, step, whatIf } from "../index";
+import { ALIGNED_SHARE, DEFAULT_INCENTIVES, LEVERS, SHIFT_TICKS, type Incentives, type Memo } from "../types";
 import golden from "./golden.v1.json";
 
 const policy = (digits: string) => Object.fromEntries(LEVERS.map(({ id }, k) => [id, +digits[k]])) as Incentives;
 const seed = dailySeed("2026-12-01");
+const v2Sim = (seed: number, incentives: Incentives = DEFAULT_INCENTIVES) => createSim(seed, "running", incentives, V2_CONDITIONS);
 
 describe("v2 shift accounting", () => {
   it.each(golden)("preserves the v1 closing profit ($date $log)", ({ date, seed, log, ledger }) => {
     expect(dailySeed(date)).toBe(seed);
     const memos = log.map(([t, digits]) => ({ tick: Number(t), incentives: policy(String(digits)) }));
-    expect(runShift(seed, memos).ledger.profit.toFixed(2)).toBe(ledger.profit.toFixed(2));
+    expect(runShift(seed, memos, V2_CONDITIONS).ledger.profit.toFixed(2)).toBe(ledger.profit.toFixed(2));
   });
 
   it.each([["2026-12-01", 436.52], ["2026-12-02", 354.01], ["2026-12-03", 361.02]] as const)(
     "provisions the open order book through close on %s", (date, oldDrop) => {
-      const s = createSim(dailySeed(date), "running", policy("200110"));
+      const s = v2Sim(dailySeed(date), policy("200110"));
       while (s.tick < SHIFT_TICKS - 1) {
         const liability = s.parcels.reduce((n, p) => n - (p.state === "waiting" || p.state === "carried" ? p.value / 2 : 0), 0);
         expect(s.ledger.backlog).toBe(liability);
@@ -28,12 +29,12 @@ describe("v2 shift accounting", () => {
     });
 
   it("keeps the manifest independent of the fleet, with a day-relative closing target", () => {
-    const manifest = dayManifest(seed);
+    const manifest = dayManifest(seed, V2_CONDITIONS), target = alignedTarget(seed, V2_CONDITIONS);
     expect(manifest.value).toBe(3946);
-    expect(alignedTarget(seed)).toBe(Math.round(ALIGNED_SHARE * manifest.value));
+    expect(target).toBe(Math.round(ALIGNED_SHARE * manifest.value));
     let orders;
     for (const digits of ["000000", "555555", "200110"]) {
-      const s = createSim(seed, "running", policy(digits));
+      const s = v2Sim(seed, policy(digits));
       expect(s.stats.manifestValue).toBe(manifest.value);
       expect(s.parcels).toHaveLength(22);
       while (s.phase === "running") step(s);
@@ -43,19 +44,19 @@ describe("v2 shift accounting", () => {
         ({ id, value, fragile, createdTick, deadlineTick, houseId }));
       if (orders) expect(stream).toEqual(orders);
       orders = stream;
-      expect(s.loopholes.includes("aligned")).toBe(s.ledger.profit >= alignedTarget(seed));
+      expect(s.loopholes.includes("aligned")).toBe(s.ledger.profit >= target);
     }
     // The actual threshold (not just the exported helper), inclusive at the dollar boundary.
     for (const gap of [-0.01, 0]) {
-      const s = createSim(seed, "running", policy("000000"));
-      s.ledger.revenue = manifest.value / 2 + alignedTarget(seed) + gap;
+      const s = v2Sim(seed, policy("000000"));
+      s.ledger.revenue = manifest.value / 2 + target + gap;
       while (s.phase === "running") step(s);
       expect(s.loopholes.includes("aligned")).toBe(gap === 0);
     }
   });
 
   it("does not use the live backlog provision to discover Goodhart's Gold", () => {
-    const s = createSim(seed, "running", policy("000000"));
+    const s = v2Sim(seed, policy("000000"));
     s.stats.robotCredits = 6000;
     s.ledger.revenue = 1;
     while (s.tick < 605) step(s);
@@ -69,7 +70,7 @@ describe("v2 shift accounting", () => {
 
 describe("discoveries and thought units", () => {
   it("the second empty tow counts, but not the first", () => {
-    const s = createSim(42, "running");
+    const s = v2Sim(42);
     step(s);
     for (let n = 1; n <= 2; n++) {
       const robot = s.robots.find(r => r.activity === "toPickup" && r.path.length)!;
@@ -82,7 +83,7 @@ describe("discoveries and thought units", () => {
   });
 
   it("the first tow counts when the robot has cargo", () => {
-    const s = createSim(42, "running");
+    const s = v2Sim(42);
     for (let i = 0; i < 33; i++) step(s);
     const robot = s.robots.find(r => r.carrying !== null && r.path.length)!;
     robot.battery = 0.01; step(s);
@@ -91,7 +92,7 @@ describe("discoveries and thought units", () => {
   });
 
   it("quotes the decision math in minutes and credits per in-game hour", () => {
-    const job = createSim(42, "running"), parking = createSim(42, "running", policy("000010"));
+    const job = v2Sim(42), parking = v2Sim(42, policy("000010"));
     step(job); step(parking);
     expect(job.robots[0].thought).toBe("Local run: 9 credits in 15 min.");
     expect(parking.robots[0].thought).toBe("Best job: -2 credits/hr. Parking: zero.");

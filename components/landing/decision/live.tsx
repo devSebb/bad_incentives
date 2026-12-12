@@ -142,7 +142,7 @@ export function DecisionLive({ bed, robot, bezel, knobArt, knobPlanes, gaugePlan
       </div>
       <figcaption className="db-caption">
         <strong>{notes[winner]}</strong>
-        <span>A fully charged Clerk sprints a standard parcel to a hill house in the rain. The safe road is {trip.safe} tiles;
+        <span>Say it&apos;s raining. A fully charged Clerk sprints a standard parcel to a hill house. The safe road is {trip.safe} tiles;
           the {trip.shortcut}-tile shortcut has a {Math.round(breakChance * 100)}% chance of breakage. Other levers are at zero.</span>
       </figcaption>
     </figure>

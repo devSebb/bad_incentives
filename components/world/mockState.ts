@@ -1,4 +1,5 @@
 import { ROBOT_NAMES } from "@/lib/design";
+import { dayConditions } from "@/lib/sim/conditions";
 import { DEFAULT_INCENTIVES, type RobotModel, type SimState, type TileKind } from "@/lib/sim/types";
 
 /** Standalone scenery fixture for the workbench, independent of the gameplay engine. */
@@ -16,7 +17,7 @@ export function makeMock(): SimState {
   set(2, 4, "warehouse"); set(3, 9, "charger"); set(7, 6, "construction");
   houses.forEach(h => set(h.tile.x, h.tile.y, "house"));
   const state: SimState = {
-    seed: 1, tick: 0, phase: "attract", world: { size, tiles, houses, warehouse, chargers },
+    seed: 1, conditions: dayConditions(1), tick: 0, phase: "attract", world: { size, tiles, houses, warehouse, chargers },
     robots: ROBOT_NAMES.map((name, id) => ({
       id, name, model: (["sprinter", "clerk", "gambler"] as RobotModel[])[id % 3],
       pos: { x: 2.5, y: 2.5 }, heading: 0, activity: "delivering", carrying: id % 2 ? null : id,

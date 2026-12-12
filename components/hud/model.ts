@@ -1,4 +1,4 @@
-import { LEVERS, LOOPHOLES, type Ledger, type LoopholeId, type SimState } from "../../lib/sim/types";
+import { LEVERS, LOOPHOLES, type DayConditions, type Ledger, type LoopholeId, type SimState } from "../../lib/sim/types";
 import { updateTarget, type BoardTarget } from "./boardTarget";
 export { clockLabel as clock } from "../../lib/sim";
 
@@ -37,6 +37,7 @@ export function snapshot(s: SimState, previous?: HudSnapshot): HudSnapshot {
     memoTicks: s.memos.map(m => m.tick), pins, quotes, history: history.slice(-30),
     memos: s.phase === "ended" ? s.memos.map(m => ({ ...m, incentives: { ...m.incentives } })) : [],
     boardTarget: updateTarget(s, sameShift ? previous.tick : s.tick - 1, sameShift ? previous.boardTarget : undefined),
+    conditions: s.conditions,
   };
 }
 export interface HudSnapshot extends Pick<SimState, "seed" | "tick" | "phase" | "incentives" | "ledger" | "stats" | "loopholes" | "events"> {
@@ -46,6 +47,8 @@ export interface HudSnapshot extends Pick<SimState, "seed" | "tick" | "phase" | 
   quotes: Partial<Record<LoopholeId, string>>;
   boardTarget: BoardTarget;
   history: { tick: number; value: number }[];
+  /** The engine's immutable conditions for this shift (shared reference); undefined in attract. */
+  conditions?: DayConditions;
 }
 export const policyKey = (s: HudSnapshot) => `${s.seed}/${s.memoTicks.length}/${LEVERS.map(l => s.incentives[l.id]).join("")}`;
 

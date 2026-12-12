@@ -12,7 +12,7 @@ export const labels: Record<Option, string> = {
 };
 
 // One intact, standard parcel for house 6 in the row-14 layout. A fully charged
-// clerk is on the third loading dock, sprinting in rain. Other levers are zero. The
+// clerk is on the third loading dock, sprinting while it rains. Other levers are zero. The
 // scenic road is longer than the safe road and also misses the speed bonus.
 // Compare unjittered expected rates, before decide.ts's random tie-breaker.
 // Only the fixed geometry is mirrored; model.test.ts checks it against routes().

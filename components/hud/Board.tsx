@@ -3,6 +3,7 @@ import { LOOPHOLES } from "@/lib/sim/types";
 import { Breakdown } from "./Ledgers";
 import { Aligned } from "./Aligned";
 import { Coach } from "./Coach";
+import { Appeal } from "./Appeal";
 import { filingLine, type Filing } from "./player";
 import Leaderboard from "./Leaderboard";
 import type { HudProps } from "./Hud";
@@ -79,6 +80,7 @@ export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot
         {archived && <p title={`First found ${casebook[card.id]}`}>In your casebook</p>}
       </div>;
     })}</div>
+    <Appeal s={s} date={date} />
     <form onSubmit={send} className={styles.form}>
       <label htmlFor="shift-nickname" className={styles.overline}>Board nickname</label>
       <div><input id="shift-nickname" autoComplete="nickname" required maxLength={20} placeholder="Your nickname" disabled={pending || !!receipt} value={name} onChange={e => setName(e.target.value)} />

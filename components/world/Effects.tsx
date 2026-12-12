@@ -1,16 +1,27 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as T from "three";
 import { palette as p } from "@/lib/design";
-import type { SimState, SimEvent } from "@/lib/sim/types";
+import type { SimState, SimEvent, World } from "@/lib/sim/types";
 import { heightAt } from "./relief";
+import type { RainTrack } from "./weather";
+import { createSplashAssets, useMountAssets } from "./assets";
 
 type Burst = {elapsed:number;kind:SimEvent["kind"];x:number;z:number;value:number};
 const slots=12, shardGeom=new T.TetrahedronGeometry(.07), sinkGeom=new T.BoxGeometry(.30,.23,.27);
 const rimGeom=new T.RingGeometry(.89,1,32).rotateX(-Math.PI/2);
 const amber=new T.MeshLambertMaterial({color:p.parcel}),pink=new T.MeshLambertMaterial({color:p.fragile});
+const DROPS=150, SPLASHES=36, RAIN_OPACITY=.44;
+const splashAssets=()=>createSplashAssets(SPLASHES);
+function landing(w:World,x:number,z:number) {
+  const t=w.tiles[Math.floor(z)*w.size+Math.floor(x)];
+  if(t===undefined||t==="house"||t==="warehouse")return null;
+  if(t==="canal")return .001;
+  if(t==="bridge")return .19;
+  return heightAt(w,x,z)+(t==="ground"?.078:.122);
+}
 function numeral(value:number,red:boolean) {
   const canvas=document.createElement("canvas");canvas.width=192;canvas.height=96;
   const ctx=canvas.getContext("2d")!;
@@ -20,12 +31,16 @@ function numeral(value:number,red:boolean) {
   const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;return map;
 }
 
-export default function Effects({getState}:{getState:()=>SimState}) {
-  const pool=useRef<T.Group>(null!),rain=useRef<T.LineSegments>(null!);
-  const maxId=useRef(-1),lastTick=useRef(-1),next=useRef(0);
+export default function Effects({getState,weather}:{getState:()=>SimState;weather?:RefObject<RainTrack>}) {
+  const pool=useRef<T.Group>(null!),rain=useRef<T.LineSegments>(null!),rainMat=useRef<T.LineBasicMaterial>(null!);
+  const splashes=useRef<T.InstancedMesh>(null),landed=useRef<{world:World|null;y:Float32Array}>({world:null,y:new Float32Array(SPLASHES)});
+  const maxId=useRef(-1),lastTick=useRef(-1),next=useRef(0),reduced=useRef(false);
   const bursts=useRef<(Burst|undefined)[]>(Array(slots));
   const n=getState().world.size;
-  const rainData=useMemo(()=>new Float32Array(150*6),[]);
+  const rainData=useMemo(()=>new Float32Array(DROPS*6),[]);
+  const splash=useMountAssets(splashAssets);
+  const obj=useMemo(()=>new T.Object3D(),[]);
+  useEffect(()=>{reduced.current=window.matchMedia("(prefers-reduced-motion: reduce)").matches;},[]);
   useLayoutEffect(()=>{
     const g=pool.current;
     g.children.forEach(o=>{o.visible=false;});
@@ -78,15 +93,37 @@ export default function Effects({getState}:{getState:()=>SimState}) {
         score.material.opacity=Math.min(1,time*15,(1-time)*4);
       }
     });
-    rain.current.visible=s.weather==="rain";
+    const mix=weather?weather.current.mix:s.weather==="rain"?1:0;
+    rain.current.visible=mix>.002;
+    rainMat.current.opacity=RAIN_OPACITY*mix;
+    const ripples=splashes.current;
+    if(ripples)ripples.visible=rain.current.visible&&!reduced.current;
     if(rain.current.visible) {
-      const t=clock.elapsedTime;
-      for(let i=0;i<150;i++){
-        const k=i*6,h=4-((t*4+i*.813)%4);
+      const t=clock.elapsedTime,drops=rain.current.geometry.attributes.position as T.BufferAttribute;
+      for(let i=0;i<DROPS;i++){
+        const h=4-((t*4+i*.813)%4);
         const x=((i*.754877666)%1)*n+h*.16,z=((i*.569840291)%1)*n;
-        rainData.set([x,h,z,x+.022,h+.14,z],k);
+        drops.setXYZ(i*2,x,h,z);drops.setXYZ(i*2+1,x+.022,h+.14,z);
       }
-      rain.current.geometry.attributes.position.needsUpdate=true;
+      drops.needsUpdate=true;
+    }
+    if(ripples?.visible){
+      const land=landed.current;
+      if(land.world!==s.world){
+        land.world=s.world;
+        for(let i=0;i<SPLASHES;i++)land.y[i]=landing(s.world,((i*.754877666)%1)*n,((i*.569840291)%1)*n)??NaN;
+      }
+      const alpha=ripples.geometry.attributes.instanceAlpha as T.InstancedBufferAttribute,t=clock.elapsedTime;
+      let count=0;
+      for(let i=0;i<SPLASHES;i++){
+        const y=land.y[i],age=((t*4+i*.813)%4)/4/.3;
+        if(Number.isNaN(y)||age>=1)continue;
+        obj.position.set(((i*.754877666)%1)*n,y,((i*.569840291)%1)*n);obj.rotation.set(0,0,0);
+        obj.scale.setScalar(.05+.13*age);obj.updateMatrix();ripples.setMatrixAt(count,obj.matrix);
+        alpha.setX(count++,mix*(1-age));
+      }
+      ripples.count=count;
+      if(count){ripples.instanceMatrix.needsUpdate=true;alpha.needsUpdate=true;}
     }
   });
   return <>
@@ -98,7 +135,8 @@ export default function Effects({getState}:{getState:()=>SimState}) {
     </group>)}</group>
     <lineSegments ref={rain} frustumCulled={false} visible={false}>
       <bufferGeometry><bufferAttribute attach="attributes-position" args={[rainData,3]}/></bufferGeometry>
-      <lineBasicMaterial color="#8faaaf" transparent opacity={.44} depthWrite={false}/>
+      <lineBasicMaterial ref={rainMat} color="#8faaaf" transparent opacity={RAIN_OPACITY} depthWrite={false}/>
     </lineSegments>
+    {splash&&<instancedMesh ref={splashes} args={[splash.geometry,splash.material,SPLASHES]} count={0} frustumCulled={false} visible={false} renderOrder={1}/>}
   </>;
 }

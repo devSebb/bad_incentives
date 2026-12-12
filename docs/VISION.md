@@ -19,14 +19,16 @@ Related: [ROADMAP](ROADMAP.md), [WORLDS](WORLDS.md), [BASELINE](BASELINE.md), [A
 - **Classic.** Unranked replay of the same conditions on stable rules. Rules do not change, so it is the fair place to learn a policy.
 - **Practice.** Unranked sandbox for experiments under any conditions. Never filed.
 
-Built today: only the Depot's ranked daily flow (`components/GameStage.tsx`, `app/api/runs/route.ts`). Classic and Practice are Proposed.
+Built in the `dev` tree: the Depot's ranked daily flow (`components/GameStage.tsx`, `app/api/runs/route.ts`). Classic and Practice are Proposed.
 
 ## Conditions, forecast and appeals
 
-- **Shared conditions.** Today's Depot has a fixed 12:00–13:00 rush and afternoon rain (`lib/sim/core.ts`, `lib/sim/index.ts`). M2 will vary conditions by date, not by player.
-- **Forecast.** Shows the day's upcoming conditions before the shift starts. It never recommends levers or predicts the best policy. *(Proposed.)*
-- **Unranked appeal.** Replays an incident from a shift, paused just before a decision, with one rule changed. It shows what would have happened next. An appeal is not tied to a filing and changes no board. *(Proposed.)*
-- **Policy design.** Good play is a reliable opening plus an adaptation to each forecast. No single policy should win every condition. *(Proposed; tested in M2.)*
+Built in the local `dev` tree as Depot v3 (`SIM_VERSION` 3). Not released; see [ROADMAP](ROADMAP.md) M2.
+
+- **Shared conditions.** Each UTC date has seeded conditions: payroll, power price, fragile share, hill share and premium, rush window and intensity, and rain or a dry day. Everyone on that date gets the same day. They are derived in `lib/sim/conditions.ts`; the rush and rain move with the day. The board's measured hours stay fixed at 10:00–11:00 and 12:00–13:00 (`components/hud/boardTarget.ts`). *(Built, local.)*
+- **Forecast.** Shows the day's name and conditions as facts before the shift starts. It never recommends levers or predicts the best policy. *(Built, local.)*
+- **Unranked appeal.** Replays a damaged-parcel incident from a finished shift with one rule changed. It is offered from the post-shift board, is not tied to a filing, and changes no board. *(Built, local.)*
+- **Policy design.** Good play is a reliable opening plus an adaptation to each forecast. No single policy should win every condition. The rank-reversal tests show that one forecast field can flip which of two viable openings earns more. They do not establish the wider claim. *(Partly tested in M2.)*
 
 ## Identity and accounts
 

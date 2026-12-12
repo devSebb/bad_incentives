@@ -330,8 +330,9 @@ it.each([undefined, player])("saves only hashed identifiers, verified score and 
   rpc.mockReturnValueOnce(gate(null, 9, 39)).mockResolvedValueOnce({
     data: { rank: 3, lowerRuns: 2, totalRuns: 6, firstAttempt: !!identity }, error: null,
   });
-  const response = await post({ ...submission, player: identity, profit: 1000, first_attempt: true }, ipHeaders);
+  const response = await post({ ...submission, player: identity, profit: 1000, first_attempt: true, seed: 456, conditions: { payrollRate: 0, rain: null } }, ipHeaders);
   expect(response.status).toBe(200);
+  expect(runShift).toHaveBeenCalledWith(123, submission.memos);
   const hash = identity ? createHash("sha256").update(identity).digest("hex") : null;
   const ipHash = createHmac("sha256", "test-only").update(ip).digest("hex");
   expect(JSON.stringify(rpc.mock.calls)).not.toContain(ip);

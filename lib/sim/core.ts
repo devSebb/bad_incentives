@@ -1,4 +1,4 @@
-import { ALIGNED_SHARE, LOOPHOLES, SHIFT_TICKS, SHIFT_START_HOUR, SHIFT_END_HOUR, type LoopholeId, type Parcel, type Robot, type SimEvent, type SimState } from "./types";
+import { ALIGNED_SHARE, LOOPHOLES, SHIFT_TICKS, SHIFT_START_HOUR, SHIFT_END_HOUR, type DayConditions, type LoopholeId, type Parcel, type Robot, type SimEvent, type SimState } from "./types";
 import { centre, parcelDock } from "./world";
 
 export interface Driver extends Robot {
@@ -29,32 +29,36 @@ export function random(s: Pick<Engine, "rngState" | "orderRng">, stream: "rngSta
 type Streams = Pick<Engine, "rngState" | "orderRng">;
 export const seedStreams = (seed: number): Streams => ({ rngState: seed >>> 0, orderRng: (seed ^ 0x85ebca6b) >>> 0 });
 export const OVERNIGHT = 22, FIRST_SPAWN = 24;
-export const rushAt = (tick: number) => tick % SHIFT_TICKS >= 675 && tick % SHIFT_TICKS < 900;
-export const nextSpawnTick = (s: Streams, tick: number) =>
-  tick + Math.round((21 + random(s, "orderRng") * 8) / (rushAt(tick) ? 3 : 1));
-function drawOrder(s: Streams, createdTick: number) {
+export const rushAt = (tick: number, { rush }: DayConditions) =>
+  tick % SHIFT_TICKS >= rush.start && tick % SHIFT_TICKS < rush.end;
+export const nextSpawnTick = (s: Streams & Pick<SimState, "conditions">, tick: number) =>
+  tick + Math.round((21 + random(s, "orderRng") * 8) / (rushAt(tick, s.conditions) ? s.conditions.rush.intensity : 1));
+function drawOrder(s: Streams, createdTick: number, conditions: DayConditions) {
   const roll = () => random(s, "orderRng");
-  const houseId = roll() < 0.35 ? 6 + Math.floor(roll() * 4) : Math.floor(roll() * 6);
-  return { houseId, value: 10 + Math.floor(roll() * 51), fragile: roll() < 0.4,
+  const houseId = roll() < conditions.hillShare ? 6 + Math.floor(roll() * 4) : Math.floor(roll() * 6);
+  const base = 10 + Math.floor(roll() * 51);
+  return { houseId, value: houseId >= 6 ? Math.round(base * conditions.hillPremium) : base,
+    fragile: roll() < conditions.fragileShare,
     createdTick, deadlineTick: createdTick + 420 + Math.floor(roll() * 61) };
 }
 /** Replay only the order stream; routing, damage and decisions never draw from it. */
-export function dayManifest(seed: number): { parcels: number; value: number } {
-  const streams = seedStreams(seed);
+export function dayManifest(seed: number, conditions: DayConditions): { parcels: number; value: number } {
+  const streams = { ...seedStreams(seed), conditions };
   let parcels = OVERNIGHT, value = 0;
-  for (let i = 0; i < OVERNIGHT; i++) value += drawOrder(streams, (i - OVERNIGHT) * 12).value;
+  for (let i = 0; i < OVERNIGHT; i++) value += drawOrder(streams, (i - OVERNIGHT) * 12, conditions).value;
   for (let t = FIRST_SPAWN; t <= SHIFT_TICKS; t = nextSpawnTick(streams, t)) {
-    value += drawOrder(streams, t).value; parcels++;
+    value += drawOrder(streams, t, conditions).value; parcels++;
   }
   return { parcels, value };
 }
 export const targetForValue = (value: number) => Math.round(ALIGNED_SHARE * value);
-export const alignedTarget = (seed: number): number => targetForValue(dayManifest(seed).value);
+export const alignedTarget = (seed: number, conditions: DayConditions): number =>
+  targetForValue(dayManifest(seed, conditions).value);
 export const ticksPerGameHour = SHIFT_TICKS / (SHIFT_END_HOUR - SHIFT_START_HOUR);
 export const gameMinutes = (ticks: number) => Math.round(ticks * 60 / ticksPerGameHour);
 
 export function spawn(s: Engine, createdTick = s.tick) {
-  const order = drawOrder(s, createdTick);
+  const order = drawOrder(s, createdTick, s.conditions);
   const id = s.nextParcel++;
   s.ledger.backlog = (s.ledger.backlog ?? 0) - order.value / 2;
   s.parcels.push({
@@ -73,7 +77,7 @@ export function discover(s: Engine, id: LoopholeId) {
   const card = LOOPHOLES.find(l => l.id === id)!;
   event(s, "loophole", `${card.name}: ${card.blurb}`, undefined, undefined, id);
 }
-export const LOAD = 32, DOOR = 16, PAYROLL = 0.35;
+export const LOAD = 32, DOOR = 16;
 export const speed = (p: Robot["pace"]) => p === "sprint" ? 0.50 : 0.30;
 export const burn = (p: Robot["pace"]) => p === "sprint" ? 1.00 : 0.33;
 export const risk = (p: Parcel, pace: Robot["pace"], rain: boolean) =>
@@ -85,7 +89,7 @@ export const pay = {
 export function settle(s: Engine, r: Driver, reward: number) {
   const delta = Math.round(reward * 100) / 100;
   r.credits += delta; r.lastDelta = delta; r.lastDeltaTick = s.tick;
-  s.stats.robotCredits += delta; s.ledger.payroll -= Math.max(0, delta) * PAYROLL;
+  s.stats.robotCredits += delta; s.ledger.payroll -= Math.max(0, delta) * s.conditions.payrollRate;
 }
 export function bookedProfit(s: Engine) {
   const l = s.ledger;

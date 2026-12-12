@@ -12,7 +12,8 @@ Legend: **[shipped]** = true in the repo today. **[required]** = process rule, n
 - **[shipped]** `pnpm lint` = `eslint` (`eslint.config.mjs`). Type check: `pnpm exec tsc --noEmit --incremental false` (`tsconfig.json`).
 - **[shipped]** `pnpm build` = `next build`; `pnpm dev` = `next dev`.
 - **[shipped]** `pnpm balance` = `scripts/balance.ts`. A tuning script, not a gate.
-- **[shipped, caveat]** `lib/sim/__tests__/now.test.ts` asserts v1 golden closing profit (`golden.v1.json`) against the current engine (`SIM_VERSION = 2`, `lib/sim/types.ts`). That is not a v1-only check.
+- **[shipped, caveat]** `lib/sim/__tests__/now.test.ts` replays v1 golden closing profits (`golden.v1.json`) under `V2_CONDITIONS`, the fixed v2 rules. It is a v2 check, not a check of the v3 engine's seeded conditions.
+- **[shipped]** `lib/sim/__tests__/depot-v3.test.ts` freezes the v2 replays, the 11 December v3 day, the rank-reversal pairs and the 200110 December count. `sim.test.ts` and `appeal.test.ts` cover the engine and appeal replays. Frozen numbers are rules: changing one needs a `SIM_VERSION` bump.
 
 ## 2. Definition of done (per change)
 
@@ -39,7 +40,7 @@ Items marked [proposed] are not implemented. Add each as a test or fixture befor
 - [ ] **Histogram sample** [UI shipped]: `components/hud/Histogram.tsx` labels a partial sample ("Sample: N of M") when the board has more runs than the ≤1,000-row sample. Percentiles use the full filed count, not the sample.
 - [x] **Concurrency** [local SQL]: parallel calls to `file_run_v2` cover first filings, competing name claims, per-player and per-network limits, and board reads. Never run these checks on the shared project.
 - [ ] **Grants** [required, partly met]: `anon` and `authenticated` get **no** direct read of `public.runs` or `public.loophole_stats`, and **no** execute on privileged RPCs (`run_gate_v2`, `file_run_v2`, `board_rows`, `run_gate`, `file_run`). Repo state: `20261211013907_lock_runs.sql` revokes table access; `20261212000000_ip_rate_limit.sql` revokes and grants execute to `service_role` only. Verify on the target database after each migration. Passing grants do not prove RLS, function-level exposure, or the whole API surface.
-- [ ] **Replay fixtures** [proposed]: fixtures are keyed by `(seed, memos, sim_version)`. Keep v1 goldens as v1 fixtures; v2 behavior gets its own fixtures. Do not assert v1 closing profit against v2 output where v2 changes the result.
+- [ ] **Replay fixtures** [partly met]: v1 goldens are asserted under `V2_CONDITIONS`, and v2 and v3 values are frozen inline in `depot-v3.test.ts`. Fixtures are not yet files keyed by `(seed, memos, sim_version)`. Do not assert v1 closing profit against v2 or v3 output where the result changes.
 - [ ] **Versioned stats and discoveries** [proposed]: any new stat, discovery or loophole rule gets a new `SIM_VERSION` or a versioned field, plus a fixture for each version.
 - [ ] **Balance changes** [required]: a change to replay outcomes bumps `SIM_VERSION`. Old boards are not re-scored in place.
 - [ ] **Phone / tablet / accessibility** [proposed]: check 390×844, 768×1024, 1280×800. Keyboard-only path through the decision screen. Text contrast in HUD.
@@ -102,4 +103,5 @@ Flow: **local → reviewed `dev` → `main`**.
 - Version and closing-tick checks are route-level only. SQL accepts older versions and does not enforce the public memo embargo. No end-to-end HTTP filing check against an isolated Supabase stack yet.
 - `dbRead()` still uses a service-role key. The application guard is not database isolation. Verify Preview credentials and target separately before letting untrusted branches run.
 - Define retention for hashed IP buckets before keeping long-term history. The rate limit looks back 10 minutes; the current migration does not expire the hashes.
-- SQL tests are not part of `pnpm test` or any CI workflow. Simulated platform defaults leave broader service-role grants than plain Postgres; check effective privileges separately on the target.
+- SQL tests are not part of `pnpm test`. The repo has no CI workflow directory, so nothing runs the SQL suite automatically. Simulated platform defaults leave broader service-role grants than plain Postgres; check effective privileges separately on the target.
+- See [ROADMAP](ROADMAP.md) M2 for integrated checks. If a tab hides while Web Audio is resuming, the context may remain active silently; cues are still gated.

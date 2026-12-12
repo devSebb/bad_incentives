@@ -11,6 +11,7 @@ import { recordCases } from "./casebook";
 import { Ledgers } from "./Ledgers";
 import type { Filing } from "./player";
 import { canIssuePolicy, cash, clock, MEMO_LIMIT, policyKey, snapshot, type HudSnapshot } from "./model";
+import { HOURS, trackBands } from "./ForecastModel";
 import styles from "./hud.module.css";
 
 export interface HudProps {
@@ -38,14 +39,14 @@ function Timeline({ s, speed, paused, onSpeed, onPause }: { s: HudSnapshot } & P
     <div className={styles.clockBox}><span className={styles.overline}>Fig. 4 — Shift clock</span><time>{clock(s.tick)}</time></div>
     <div className={styles.trackBox}>
       <div className={styles.track}>
-        <i className={styles.band} style={{ left: percent(675), width: percent(225) }} title="Lunch rush"><span>Lunch rush</span></i>
-        <i className={styles.band} style={{ left: percent(1240), width: percent(260) }} title="Rain"><span>Rain</span></i>
+        {s.conditions && trackBands(s.conditions).map(b => <i key={b.id} className={styles.band} data-lane={b.id} data-row={b.row}
+          style={{ left: `${b.left}%`, width: `${b.width}%` }} title={`${b.name} ${b.label}`}>{b.caption && <span data-align={b.align}>{b.caption}</span>}</i>)}
         <div className={styles.elapsed} style={{ width: percent(s.tick) }} />
         {s.memoTicks.map((t, i) => <i key={`m${i}`} className={styles.memoPin} style={{ left: percent(t) }} title={`Memo ${i + 1} · ${clock(t)}`} />)}
         {Object.entries(s.pins).map(([id, t]) => <i key={id} className={styles.discoveryPin} style={{ left: percent(t) }} title={`${LOOPHOLES.find(l => l.id === id)?.name} · ${clock(t)}`} />)}
         <i className={styles.head} style={{ left: percent(s.tick) }} />
       </div>
-      <div className={styles.hours}>{["09:00", "11:00", "13:00", "15:00", "17:00"].map(h => <span key={h}>{h}</span>)}</div>
+      <div className={styles.hours}>{HOURS.map(h => <span key={h}>{h}</span>)}</div>
     </div>
     <div className={styles.transport}><button className={styles.pause} aria-label={paused ? "Resume shift" : "Pause shift"} aria-pressed={paused} onClick={() => onPause(!paused)}>
       <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden>{paused ? <path d="M1 1l10 6-10 6z" /> : <path d="M1 1h3.5v12H1zm6.5 0H11v12H7.5z" />}</svg></button>
