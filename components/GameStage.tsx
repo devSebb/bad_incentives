@@ -10,9 +10,11 @@
 import dynamic from "next/dynamic";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Hud from "@/components/hud/Hud";
+import styles from "@/components/hud/hud.module.css";
 import { getPlayerId, type Filing } from "@/components/hud/player";
 import Depot from "@/components/landing/Depot";
 import Legend from "@/components/world/Legend";
+import { createStepClock, shouldRunClock } from "@/components/stepClock";
 import { createSim, dailySeed, issueMemo, step } from "@/lib/sim";
 import { SIM_VERSION, TICKS_PER_SECOND, type Incentives, type SimState } from "@/lib/sim/types";
 
@@ -21,13 +23,14 @@ const World = dynamic(() => import("@/components/world/World"), { ssr: false });
 const todayUTC = () => new Date().toISOString().slice(0, 10);
 
 /** If WebGL is unavailable or the renderer throws, keep the page (and the sim/HUD) alive with a fallback. */
-class WorldBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+class WorldBoundary extends Component<{ fallback: ReactNode; children: ReactNode; onFail?: () => void }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
   }
   componentDidCatch(error: unknown) {
     console.error("3D world failed to render", error);
+    this.props.onFail?.();
   }
   render() {
     return this.state.failed ? this.props.fallback : this.props.children;
@@ -51,7 +54,8 @@ export default function GameStage({ renderLanding }: GameStageProps) {
   // Dates are read on the client only (never during prerender). Each shift freezes its own UTC date at start,
   // so a shift begun before midnight is filed (and its board shown) under the day it was played.
   const [runDate, setRunDate] = useState("");
-  const simRef = useRef<SimState>(createSim(1, "attract"));
+  const [initialSim] = useState(() => createSim(1, "attract"));
+  const simRef = useRef<SimState>(initialSim);
   useEffect(() => {
     simRef.current = createSim(dailySeed(todayUTC()), "attract");
   }, []);
@@ -73,29 +77,48 @@ export default function GameStage({ renderLanding }: GameStageProps) {
 
   const getState = useCallback(() => simRef.current, []);
 
-  // Fixed-step loop: TICKS_PER_SECOND × speed ticks per real second, independent of frame rate.
+  // The attract demo only runs while the hero is on screen and the tab is visible.
+  const [inView, setInView] = useState(true);
+  const [hidden, setHidden] = useState(false);
+  const [worldFailed, setWorldFailed] = useState(false);
+  const onWorldFail = useCallback(() => setWorldFailed(true), []);
+  const stageRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    const sync = () => setHidden(document.visibilityState === "hidden");
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, []);
+  // Observed outside the WorldBoundary, so visibility keeps tracking if the 3D world falls back.
+  // Without IntersectionObserver, inView keeps its initial true (only the observer ever clears it).
+  useEffect(() => {
+    if (mode !== "attract" || !stageRef.current || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const e = entries.at(-1);
+        if (e) setInView(e.isIntersecting);
+      },
+      { threshold: 0 },
+    );
+    io.observe(stageRef.current);
+    return () => io.disconnect();
+  }, [mode]);
+  const loopOn = shouldRunClock(mode, inView, hidden, worldFailed);
+
+  // Fixed-step loop: TICKS_PER_SECOND × speed ticks per real second, independent of frame rate.
+  // A fresh clock on each start, so a suspended demo resumes where it stopped with no catch-up.
+  useEffect(() => {
+    if (!loopOn) return;
+    const clock = createStepClock(MAX_STEPS_PER_FRAME);
     let raf = 0;
-    let last = performance.now();
-    let acc = 0;
     const loop = (t: number) => {
-      const dt = Math.min(0.25, (t - last) / 1000);
-      last = t;
-      if (!pausedRef.current) {
-        acc += dt * TICKS_PER_SECOND_AT_1X * speedRef.current;
-        let n = 0;
-        while (acc >= 1 && n < MAX_STEPS_PER_FRAME) {
-          step(simRef.current);
-          acc -= 1;
-          n++;
-        }
-        if (n === MAX_STEPS_PER_FRAME) acc = 0;
-      }
+      const n = clock.advance(t, pausedRef.current ? 0 : TICKS_PER_SECOND_AT_1X * speedRef.current);
+      for (let i = 0; i < n; i++) step(simRef.current);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [loopOn]);
 
   const startShift = useCallback(() => {
     const d = todayUTC();
@@ -150,6 +173,7 @@ export default function GameStage({ renderLanding }: GameStageProps) {
     setPaused(false);
     setAtOpening(false);
     setSpeed(1);
+    setWorldFailed(false);
     setRun((r) => r + 1);
     setMode("attract");
   }, []);
@@ -159,9 +183,11 @@ export default function GameStage({ renderLanding }: GameStageProps) {
       <Landing
         renderLanding={renderLanding}
         stage={
-          <WorldBoundary key={`a${run}`} fallback={<Depot />}>
-            <World getState={getState} interactive={false} />
-          </WorldBoundary>
+          <div ref={stageRef} style={{ width: "100%", height: "100%" }}>
+            <WorldBoundary key={`a${run}`} fallback={<Depot />} onFail={onWorldFail}>
+              <World getState={getState} interactive={false} active={loopOn} />
+            </WorldBoundary>
+          </div>
         }
         onBegin={onBegin}
       />
@@ -197,7 +223,7 @@ export default function GameStage({ renderLanding }: GameStageProps) {
         <Legend />
       </div>
       {atOpening && (
-        <div className="pointer-events-none fixed inset-x-0 top-[18%] z-[60] flex justify-center px-4">
+        <div className={`pointer-events-none fixed inset-x-0 top-[18%] ${styles.openingLayer} flex justify-center px-4`}>
           <div className="pointer-events-auto max-w-md rounded-2xl border border-[#DEDBD3] bg-[#F7F6F2]/90 px-6 py-5 text-center shadow-[0_20px_60px_-30px_rgba(23,23,27,0.35)] backdrop-blur">
             <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#6E6D72]">09:00 · Depot opening</p>
             <p className="mt-2 text-lg leading-snug text-[#17171B]">

@@ -4,14 +4,19 @@ import { useImperativeHandle, useRef, type Ref } from "react";
 import { palette } from "@/lib/design";
 import type { Parcel, Robot } from "@/lib/sim/types";
 import { activityGlyph, cargoLabel, glyphs } from "./signals";
+import type { CardPlacement } from "./framing";
 
+const flipped=(left:boolean)=>left?"translateX(calc(-100% - 34px))":"none";
 export interface TrackingCard {
   refresh:(robot:Robot,parcel?:Parcel)=>void;
   flip:(left:boolean)=>void;
+  /** Pins the card's right edge at wrapper-relative px (the wrapper's origin is the robot's anchor), or null to re-anchor it. */
+  place:(p:CardPlacement|null)=>void;
 }
 export default function RobotCard({initial,ref,release}:{initial:Robot;ref:Ref<TrackingCard>;release:()=>void}) {
   const panel=useRef<HTMLElement>(null),battery=useRef<HTMLSpanElement>(null),credits=useRef<HTMLSpanElement>(null);
   const cargo=useRef<HTMLDivElement>(null),thought=useRef<HTMLParagraphElement>(null),action=useRef<HTMLDivElement>(null);
+  const pinned=useRef(false),left=useRef(false);
   useImperativeHandle(ref,()=>({
     refresh(r,p){
       if(!battery.current||!credits.current||!cargo.current||!thought.current||!action.current)return;
@@ -22,7 +27,17 @@ export default function RobotCard({initial,ref,release}:{initial:Robot;ref:Ref<T
       thought.current.textContent=r.thought?`“${r.thought}”`:"No current thought.";
       action.current.textContent=glyphs[activityGlyph[r.activity]].label;
     },
-    flip(left){if(panel.current)panel.current.style.transform=left?"translateX(calc(-100% - 34px))":"none";},
+    flip(l){left.current=l;if(panel.current&&!pinned.current)panel.current.style.transform=flipped(l);},
+    place(p){
+      const s=panel.current?.style;if(!s||(!p&&!pinned.current))return;
+      pinned.current=!!p;
+      if(p){
+        s.left=`${p.left}px`;s.top=`${p.top}px`;s.bottom="auto";s.maxHeight=`${p.maxHeight}px`;s.overflowY="auto";
+        s.transform="translateX(-100%)";
+      }else{
+        s.left="17px";s.top="";s.bottom="0px";s.maxHeight="";s.overflowY="";s.transform=flipped(left.current);
+      }
+    },
   }),[]);
   return <aside ref={panel} aria-label={`${initial.name} robot ID card`} data-robot-card={initial.id} style={{
     position:"absolute",left:17,bottom:0,width:"clamp(164px, 17vw, 203px)",border:"1px solid #c8c8bd",

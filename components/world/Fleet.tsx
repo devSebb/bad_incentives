@@ -15,6 +15,7 @@ import { arrangeGauges, arrangeNotes, type Point } from "./notes";
 import Battery from "./Battery";
 import RobotCard, {type TrackingCard} from "./RobotCard";
 import { dispatchLane, rolloutPose, ROLLOUT_SECONDS } from "./dispatch";
+import { trackedCardPlacement } from "./framing";
 
 const wheel = new T.CylinderGeometry(1,1,1,18).rotateZ(Math.PI/2);
 const orb = new T.SphereGeometry(1,12,8);
@@ -169,6 +170,7 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
   const world=getState().world,lane=useMemo(()=>dispatchLane(world,initial.id),[world,initial.id]);
   const overlays=useRef<HTMLDivElement>(null),wasRolling=useRef(false);
   const tracking=selected===initial.id,details=useRef<TrackingCard>(null),readoutTick=useRef(-1),point=useMemo(()=>new T.Vector3(),[]);
+  const anchor=useMemo(()=>new T.Vector3(),[]);
   const root=useRef<T.Group>(null!),cab=useRef<T.Group>(null!),antenna=useRef<T.Group>(null!),pack=useRef<T.Group>(null!);
   const tag=useRef<T.Mesh>(null!), eyes=useRef<T.MeshBasicMaterial>(null!), light=useRef<T.MeshBasicMaterial>(null!);
   const screen=useRef<T.Mesh>(null!);
@@ -322,6 +324,14 @@ function Bot({initial,getState,onRobotClick,portal,interactive,notes,offsets,sel
       if(readoutTick.current!==state.tick){details.current.refresh(r,parcel);readoutTick.current=state.tick;}
       point.copy(obj.position).project(camera);
       details.current.flip((1+point.x)*size.width/2+215>size.width-8);
+      const pin=trackedCardPlacement(size.width,size.height,interactive&&state.phase!=="attract");
+      if(pin){
+        // The Html wrapper's origin, projected as drei does. obj.matrixWorld is still the matrix
+        // drei's Html used this frame: its useFrame runs before this one and nothing here refreshes it.
+        anchor.set(0,spec.mastY+.40,0).applyMatrix4(obj.matrixWorld).project(camera);
+        const ax=(1+anchor.x)*size.width/2,ay=(1-anchor.y)*size.height/2;
+        details.current.place({...pin,left:pin.left-ax,top:pin.top-ay});
+      }else details.current.place(null);
     }else readoutTick.current=-1;
     const offset=selected===null?notes.current.get(r.id):undefined,show=offset!==undefined;
     if(card.current&&label.current){

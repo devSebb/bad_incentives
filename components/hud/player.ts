@@ -17,6 +17,6 @@ export function getPlayerId(): string | undefined {
 export type Filing = { rank?: number; profit?: number; percentile?: number; firstAttempt?: boolean; error?: string };
 
 export function filingLine({ rank, percentile, firstAttempt }: Filing) {
-  return ["Filed", rank != null && `#${rank}`, percentile != null && `beat ${percentile}% of managers`, firstAttempt && "first attempt"]
+  return ["Filed", rank != null && `this shift ranked #${rank}`, percentile != null && `beat ${percentile}% of filed shifts`, firstAttempt && "first filed"]
     .filter(Boolean).join(" · ");
 }

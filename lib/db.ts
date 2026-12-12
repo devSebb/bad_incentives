@@ -1,5 +1,6 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { writesEnabled } from "./writeGuard";
 
 /**
  * Runs and their raw memo logs are private. The route handlers use the same
@@ -20,9 +21,7 @@ export function dbRead(): SupabaseClient {
   return client;
 }
 
-export const dbWrite = dbRead;
-
-/** The daily shift is keyed by UTC date so everyone worldwide plays the same world on the same day. */
-export function todayUTC(): string {
-  return new Date().toISOString().slice(0, 10);
+export function dbWrite(): SupabaseClient {
+  if (!writesEnabled(process.env)) throw new Error("Leaderboard writes are refused outside Vercel production");
+  return dbRead();
 }

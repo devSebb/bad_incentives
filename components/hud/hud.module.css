@@ -124,6 +124,8 @@
 .speeds button { height: 25px; border: 0; }
 .speeds button[aria-pressed="true"] { background: var(--ink); color: white; }
 .mobileTabs { display: none; }
+/* GameStage's "09:00 · Depot opening" callout: above the HUD (.root, z 20) on desktop. */
+.openingLayer { z-index: 60; }
 .stamp { font: 500 9px var(--mono); padding: 3px 5px; border: 1px solid currentColor; border-radius: 3px; }
 .board { position: fixed; inset: 0; margin: auto; width: min(590px, calc(100vw - 28px)); max-height: min(90dvh, 870px); overflow-y: auto; padding: clamp(18px, 3vw, 30px); color: var(--ink); background: #f7f6f2; backdrop-filter: none; }
 .board::backdrop { background: #29282058; backdrop-filter: blur(5px); }
@@ -156,18 +158,23 @@
 .board > .textBtn { display: block; margin: 2px auto 0; padding: 8px; font-size: 12px; }
 .manualReceipt { display: block; margin: 8px 0; color: var(--mid); font-size: 11px; }
 .manualReceipt textarea { width: 100%; display: block; margin-top: 3px; padding: 5px; border: 1px solid var(--line); font: 11px/1.4 var(--mono); }
-@media (max-width: 760px) {
+/* Compact/tabbed layout. Keep in step with COMPACT_MAX_WIDTH in components/world/framing.ts. */
+@media (max-width: 999px) {
   .root { --edge: 9px; --timelineBottom: max(9px, env(safe-area-inset-bottom)); }
+  /* Compact: below the HUD, so an open panel (and the tabs) take the hits over the callout. */
+  .openingLayer { z-index: 19; }
   .brand { top: max(var(--edge), env(safe-area-inset-top)); }
-  .console, .rightRail { display: none; inset: auto var(--edge) calc(var(--timelineBottom) + 135px); width: auto; max-height: min(61dvh, 540px); }
+  /* An open panel sits 135px above the timeline's base (clear of the tabs) and stops 8px under the 47px brand.
+     Tablets and landscape open it as a left column, leaving the map free; keep in step with
+     SIDE_PANEL_MIN_WIDTH and sidePanelRight in components/world/framing.ts. Phones override below. */
+  .console, .rightRail { display: none; inset: auto auto calc(var(--timelineBottom) + 135px) var(--edge); width: clamp(240px, 31vw, 260px);
+    max-height: min(61dvh, 540px, calc(100% - var(--timelineBottom) - 135px - max(var(--edge), env(safe-area-inset-top)) - 47px - 8px)); }
   .console[data-open="true"], .rightRail[data-open="true"] { display: block; }
   .rightRail[data-open="true"] { pointer-events: auto; }
+  /* An expanded panel replaces the opening callout; it returns when the panel collapses. */
+  .root:has(.console[data-open="true"], .rightRail[data-open="true"]) ~ .openingLayer { display: none; }
   .rightRail .ledger { margin-top: 6px; }
   .rightRail .card, .console { background: rgb(247 246 242 / 96%); }
-  .levers { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
-  .lever { display: flex; flex-direction: column; }
-  .lever:nth-child(2) { border-top: 0; }
-  .notches { margin-top: auto; gap: 2px; }
   .notches button { min-height: 26px; }
   .lever p { margin-bottom: 5px; }
   .mobileTabs { position: absolute; left: var(--edge); right: var(--edge); bottom: calc(var(--timelineBottom) + 89px); display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
@@ -183,6 +190,14 @@
   .track { height: 8px; }
   .transport { grid-row: 1; grid-column: 2; }
   .hours { margin-top: 3px; }
+}
+/* Phones: panels open full width with two-column levers. */
+@media (max-width: 599px) {
+  .console, .rightRail { inset: auto var(--edge) calc(var(--timelineBottom) + 135px); width: auto; }
+  .levers { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
+  .lever { display: flex; flex-direction: column; }
+  .lever:nth-child(2) { border-top: 0; }
+  .notches { margin-top: auto; gap: 2px; }
 }
 @media (max-width: 420px) {
   .form > div { flex-direction: column; }

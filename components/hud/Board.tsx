@@ -82,7 +82,7 @@ export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot
     <form onSubmit={send} className={styles.form}>
       <label htmlFor="shift-nickname" className={styles.overline}>Board nickname</label>
       <div><input id="shift-nickname" autoComplete="nickname" required maxLength={20} placeholder="Your nickname" disabled={pending || !!receipt} value={name} onChange={e => setName(e.target.value)} />
-        <button className={styles.primary} disabled={!name.trim() || pending || !!receipt}>{receipt ? (receipt.rank != null ? `Filed · #${receipt.rank}` : "Filed ✓") : pending ? "Submitting…" : "Submit to today’s board"}</button></div>
+        <button className={styles.primary} disabled={!name.trim() || pending || !!receipt}>{receipt ? "Filed ✓" : pending ? "Submitting…" : "Submit to today’s board"}</button></div>
       <p role="status">{feedback}</p>
     </form>
     {receipt && <Leaderboard compact date={date} youName={name.trim().normalize("NFKC")} youProfit={receipt.profit ?? s.ledger.profit} />}

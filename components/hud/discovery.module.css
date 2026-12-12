@@ -34,5 +34,5 @@
 .directive p { font-size: 11px; color: #6a655c; margin: 0; }
 .directive button { position: absolute; top: 4px; right: 5px; padding: 3px 5px; font-size: 16px; color: #716b62; }
 @keyframes memoIn { from { opacity: 0; transform: translate(-50%,12px) rotate(1deg); } }
-@media (max-width: 760px) { .directive { bottom: calc(var(--timelineBottom) + 136px); } }
+@media (max-width: 999px) { .directive { bottom: calc(var(--timelineBottom) + 136px); } }
 @media (prefers-reduced-motion: reduce) { .directive { animation: none; } }

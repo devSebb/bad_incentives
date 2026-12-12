@@ -13,7 +13,8 @@ type Row = {
   profit: number;
   robot_credits: number;
   loopholes: string[];
-  memos: Memo[];
+  /** Absent while submissions are open; at most the final memo after close. */
+  memos?: Memo[];
   created_at: string;
 };
 type BoardData = {
@@ -30,9 +31,9 @@ type BoardData = {
 type BoardState = { status: "loading" | "error" } | { status: "ready"; data: BoardData };
 type Props = { highlightId?: string; youName?: string; youProfit?: number; compact?: boolean; date?: string };
 
-function Fingerprint({ memos }: { memos: Memo[] }) {
-  const final = memos[memos.length - 1]?.incentives;
-  if (!final) return <span aria-label="No policy recorded">—</span>;
+function Fingerprint({ memos }: { memos?: Memo[] }) {
+  const final = memos?.at(-1)?.incentives;
+  if (!final) return <span role="img" aria-label="No policy recorded">—</span>;
   const label = LEVERS.map(l => `${l.label}: ${final[l.id]}`).join(", ");
   return <span className={styles.fingerprint} role="img" aria-label={`Final policy: ${label}`} title={label}>
     {LEVERS.map(l => <i key={l.id}><b data-fine={l.kind === "fine"} style={{ height: `${final[l.id] / MAX_NOTCH * 100}%` }} /></i>)}
@@ -46,7 +47,9 @@ function Dots({ ids }: { ids: string[] }) {
   </span>;
 }
 
-export function LeaderboardView({ state, compact, highlightId, youName, youProfit }: Props & { state: BoardState }) {
+export const rankingLabel = (firstOnly: boolean) => firstOnly ? "First filed shifts by company profit" : "Top ten shifts by company profit";
+
+export function LeaderboardView({ state, compact, highlightId, youName, youProfit, onRetry }: Props & { state: BoardState; onRetry?: () => void }) {
   const [firstOnly, setFirstOnly] = useState(false);
   const data = state.status === "ready" ? state.data : undefined;
   const ranked = (firstOnly ? data?.firstTry : undefined) ?? data?.top ?? [];
@@ -62,25 +65,26 @@ export function LeaderboardView({ state, compact, highlightId, youName, youProfi
     {state.status === "loading" && <div role="status" aria-label="Loading today's board" className={styles.skeleton}>
       {[0, 1, 2].map(i => <div key={i}><i /><i /><i /></div>)}
     </div>}
-    {state.status === "error" && <p role="status" className={styles.note}>Today&apos;s board couldn&apos;t be loaded. Try again later.</p>}
+    {state.status === "error" && <div role="status" className={styles.note}>Today&apos;s board couldn&apos;t be loaded.{" "}
+      <button type="button" className={styles.retry} onClick={onRetry}>Try again</button></div>}
     {data && (data.totalRuns === 0 ? <p className={styles.note}>No shifts filed yet today. Be the first name on the board.</p> : <>
       {data.firstTry && <div className={insights.tabs} role="group" aria-label="Ranked shifts">
         <button type="button" aria-pressed={!firstOnly} onClick={() => setFirstOnly(false)}>Best shifts</button>
-        <button type="button" aria-pressed={firstOnly} onClick={() => setFirstOnly(true)}>First attempts</button>
+        <button type="button" aria-pressed={firstOnly} onClick={() => setFirstOnly(true)}>First filed</button>
       </div>}
-      {data.policiesHidden && <p className={styles.note}>Policies revealed after the shift closes.</p>}
-      <table className={styles.ranking} aria-label={firstOnly ? "First attempts by company profit" : "Top ten shifts by company profit"}>
+      {data.policiesHidden && <p className={styles.note}>Policies stay hidden until submissions close.</p>}
+      <table className={styles.ranking} aria-label={rankingLabel(firstOnly)}>
         <thead><tr><th scope="col">Rank</th><th scope="col">Dispatch</th><th scope="col">Policy</th><th scope="col">Profit / credits</th></tr></thead>
         <tbody>{ranked.slice(0, 10).map(row => <tr key={row.id} data-highlight={isYou(row)}>
           <td>#{ranked.findIndex(r => r.profit === row.profit) + 1}</td>
           <th scope="row"><span className={styles.name}>{row.nickname}</span>{isYou(row) && <small className={styles.you}>You</small>}
             <Dots ids={row.loopholes} /></th>
-          <td>{data.policiesHidden ? <span aria-label="Policy hidden">—</span> : <Fingerprint memos={row.memos} />}</td>
+          <td>{data.policiesHidden ? <span role="img" aria-label="Policy hidden">—</span> : <Fingerprint memos={row.memos} />}</td>
           <td><strong className={styles.money} data-loss={row.profit < 0}>{cash(row.profit)}</strong><small className={styles.credits}>{number(row.robot_credits)} cr</small></td>
         </tr>)}</tbody>
       </table>
-      {firstOnly && !ranked.length && <p className={styles.note}>No first attempts filed yet.</p>}
-      {data.histogram && <Histogram data={data.histogram} you={youProfit} />}
+      {firstOnly && !ranked.length && <p className={styles.note}>No first filed shifts yet.</p>}
+      {data.histogram && <Histogram data={data.histogram} you={youProfit} totalRuns={data.totalRuns} />}
       <section className={styles.group}><h4>Hall of shame</h4><p className={styles.sub}>Richest robots, poorest company</p>
         {data.shame.length ? <ul className={styles.shame}>{data.shame.map(row => <li key={row.id} data-highlight={isYou(row)}>
           <span className={styles.name}>{row.nickname}</span><span className={styles.credits}>{number(row.robot_credits)} cr</span>
@@ -98,6 +102,11 @@ export function LeaderboardView({ state, compact, highlightId, youName, youProfi
 
 export default function Leaderboard({ compact = false, date, ...highlight }: Props) {
   const [state, setState] = useState<BoardState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => {
+    setState({ status: "loading" });
+    setAttempt(n => n + 1);
+  };
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
@@ -118,6 +127,6 @@ export default function Leaderboard({ compact = false, date, ...highlight }: Pro
     }
     void load();
     return () => controller.abort();
-  }, [compact, date]);
-  return <LeaderboardView state={state} {...highlight} compact={compact} />;
+  }, [compact, date, attempt]);
+  return <LeaderboardView state={state} {...highlight} compact={compact} onRetry={retry} />;
 }

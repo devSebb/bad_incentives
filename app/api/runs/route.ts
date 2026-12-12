@@ -1,9 +1,12 @@
 import { createHash, createHmac } from "node:crypto";
 import { z } from "zod";
 import { canUseNickname, histogram, IP_SUBMISSION_LIMIT, percentile, rateLimited, SUBMISSION_LIMIT } from "../../../lib/board";
-import { dbRead, dbWrite, todayUTC } from "../../../lib/db";
+import { dbRead, dbWrite } from "../../../lib/db";
+import { trustedIpBucket } from "../../../lib/ipBucket";
 import { runShift, dailySeed } from "../../../lib/sim";
 import { MAX_NOTCH, SHIFT_TICKS, SIM_VERSION, type Memo } from "../../../lib/sim/types";
+import { writesEnabled } from "../../../lib/writeGuard";
+import { isCalendarDate, isOpenBoardDate, utcWindow } from "./window";
 
 const notch = z.number().int().min(0).max(MAX_NOTCH);
 const incentivesSchema = z.object({
@@ -14,9 +17,13 @@ const incentivesSchema = z.object({
   energyFine: notch,
   lostFine: notch,
 });
-const memoSchema = z.object({ tick: z.number().int().min(0).max(SHIFT_TICKS), incentives: incentivesSchema });
+const memoSchema = z.object({
+  tick: z.number().int().min(0).max(SHIFT_TICKS - 1, "Memo ticks must be before the shift closes"),
+  incentives: incentivesSchema,
+});
 
 const submitSchema = z.object({
+  simVersion: z.unknown().optional(),
   player: z.string().min(16).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
   nickname: z
     .string()
@@ -39,26 +46,15 @@ const submitSchema = z.object({
     .refine((m) => m.every((x, i) => i === 0 || x.tick >= m[i - 1].tick), "Memos must be in tick order"),
 });
 
-let warnedMissingSecret = false;
-let loggedMissingIp = false;
 function requestIpHash(request: Request) {
-  const production = process.env.VERCEL_ENV === "production";
-  // Vercel sets this header at ingress from the peer IP, not the client's forwarding headers.
-  const ip = request.headers.get("x-vercel-forwarded-for")?.split(",", 1)[0].trim();
-  if (!ip && production && !loggedMissingIp) {
-    console.error("Missing x-vercel-forwarded-for in production; skipping the IP submission limit.");
-    loggedMissingIp = true;
-  }
   const secret = process.env.RATE_LIMIT_SECRET;
-  if (!secret) {
-    if (production) return saveFailed("Missing RATE_LIMIT_SECRET in production");
-    if (!warnedMissingSecret) {
-      console.warn("Missing RATE_LIMIT_SECRET; skipping the IP submission limit outside production.");
-      warnedMissingSecret = true;
-    }
-    return null;
-  }
-  return ip ? createHmac("sha256", secret).update(ip).digest("hex") : null;
+  if (!secret) return saveFailed("Missing RATE_LIMIT_SECRET in production");
+  // Vercel sets this header at ingress from the peer IP, not the client's forwarding headers.
+  const forwarded = request.headers.get("x-vercel-forwarded-for");
+  if (!forwarded?.split(",", 1)[0].trim()) return saveFailed("Missing x-vercel-forwarded-for in production");
+  const bucket = trustedIpBucket(forwarded);
+  if (!bucket) return saveFailed("Malformed x-vercel-forwarded-for in production");
+  return createHmac("sha256", secret).update(bucket).digest("hex");
 }
 
 function refused(status: 409 | 429) {
@@ -83,13 +79,22 @@ export async function POST(request: Request) {
   if (!parsed.success) {
     return Response.json({ error: parsed.error.issues[0]?.message ?? "Invalid run" }, { status: 400 });
   }
-  const { nickname, date, memos, player } = parsed.data;
+  const { nickname, date, memos, player, simVersion } = parsed.data;
+  if (simVersion !== SIM_VERSION) {
+    return Response.json(
+      { error: "This shift was played on an older version of the game. Reload the page and play again." },
+      { status: 400 },
+    );
+  }
 
   // Only today's shift (UTC) counts — allow yesterday too, for players finishing around midnight.
-  const today = todayUTC();
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const { today, yesterday } = utcWindow(new Date());
   if (date !== today && date !== yesterday) {
     return Response.json({ error: "That shift is closed" }, { status: 400 });
+  }
+
+  if (!writesEnabled(process.env)) {
+    return Response.json({ error: "Leaderboard submissions are disabled in this environment." }, { status: 403 });
   }
 
   const playerHash = player ? createHash("sha256").update(player).digest("hex") : null;
@@ -103,7 +108,7 @@ export async function POST(request: Request) {
   }>();
   if (gateError || !gate) return saveFailed(gateError?.code);
   if (!canUseNickname(playerHash, gate.conflicting_owner)) return refused(409);
-  if (rateLimited(gate.recent_count, ipHash === null ? 0 : gate.recent_ip_count)) return refused(429);
+  if (rateLimited(gate.recent_count, gate.recent_ip_count)) return refused(429);
 
   const seed = dailySeed(date);
   const result = runShift(seed, memos);
@@ -140,17 +145,20 @@ type BoardRow = {
 };
 
 // Keep the public response safe even if the service-only RPC grows new columns.
-function publicRows(rows: BoardRow[] | null) {
+function publicRows(rows: BoardRow[] | null, policiesHidden: boolean) {
   return (rows ?? []).map(({ id, nickname, profit, robot_credits, loopholes, memos, created_at }) => ({
-    id, nickname, profit, robot_credits, loopholes, memos: memos.slice(-1), created_at,
+    id, nickname, profit, robot_credits, loopholes, ...(policiesHidden ? {} : { memos: memos.slice(-1) }), created_at,
   }));
 }
 
 /** GET /api/runs?date=YYYY-MM-DD — daily leaderboards and profit distribution. */
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const date = url.searchParams.get("date") ?? todayUTC();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "Bad date" }, { status: 400 });
+  const window = utcWindow(new Date());
+  const dates = url.searchParams.getAll("date");
+  const date = dates.length ? dates[0] : window.today;
+  if (dates.length > 1 || !isCalendarDate(date)) return Response.json({ error: "Bad date" }, { status: 400 });
+  const policiesHidden = isOpenBoardDate(date, window);
 
   const db = dbRead();
   const day = { shift_date: date, sim_version: SIM_VERSION };
@@ -169,7 +177,9 @@ export async function GET(request: Request) {
   }
   return Response.json(
     {
-      date, seed: dailySeed(date), top: publicRows(top.data), shame: publicRows(shame.data), firstTry: publicRows(firstTry.data),
+      date, seed: dailySeed(date), policiesHidden,
+      top: publicRows(top.data, policiesHidden), shame: publicRows(shame.data, policiesHidden),
+      firstTry: publicRows(firstTry.data, policiesHidden),
       totalRuns: total.count ?? 0, loopholes: loopholes.data ?? [],
       histogram: histogram((sample.data ?? []).map(r => r.profit)),
     },

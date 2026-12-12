@@ -10,7 +10,7 @@ import Fleet from "./Fleet";
 import Town from "./Town";
 import Effects from "./Effects";
 import Routes from "./Routes";
-import { cameraFrame } from "./framing";
+import { cameraFrame, hasSidePanel, placeCamera } from "./framing";
 import { beginRollout, ROLLOUT_SECONDS } from "./dispatch";
 import Evidence from "./Evidence";
 import TowTruck from "./TowTruck";
@@ -20,34 +20,34 @@ type Props = {
   interactive?: boolean;
   onRobotClick?: (id: number) => void;
   className?: string;
+  /** false stops WebGL rendering (frameloop "never") without remounting the canvas. */
+  active?: boolean;
 };
 
 type Tracking={selected:number|null;release:()=>void};
 function Camera({n,interactive,game,selected,getState}:{n:number;interactive:boolean;game:boolean;selected:number|null;getState:()=>SimState}) {
   const {get,size}=useThree(), center=n/2;
-  const {zoom,minZoom,maxZoom,x:focusX,z:focusZ}=cameraFrame(getState().world,size.width,size.height,interactive,game);
-  const motionOK=useRef(true);
+  const {zoom,minZoom,maxZoom,x:focusX,z:focusZ,viewOffsetY}=cameraFrame(getState().world,size.width,size.height,interactive,game);
+  const motionOK=useRef(true),orbit=useRef(0);
   useLayoutEffect(()=>{
-    const cam=get().camera as T.OrthographicCamera;
     motionOK.current=!window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    cam.zoom=zoom;
     // Keep the hero's lower-left copy out of the skyline. A portrait viewport
     // has abundant vertical paper, so move the intact miniature up onto it.
-    if(!interactive)cam.setViewOffset(size.width,size.height,0,size.height*(size.width<size.height?.145:.045),size.width,size.height);
-    else cam.clearViewOffset();
-    cam.position.set(focusX+n*1.6,n*1.48,focusZ+n*1.6);
-    cam.lookAt(focusX,.45,focusZ);cam.updateProjectionMatrix();
-  },[get,zoom,focusX,focusZ,n,interactive,size.width,size.height]);
-  useFrame(({clock,controls,camera:cam},dt)=>{
+    const offsetY=interactive?viewOffsetY:size.height*(size.width<size.height?.145:.045);
+    placeCamera(get().camera as T.OrthographicCamera,{n,x:focusX,z:focusZ,zoom,width:size.width,height:size.height,viewOffsetY:offsetY});
+  },[get,zoom,focusX,focusZ,viewOffsetY,n,interactive,size.width,size.height]);
+  useFrame(({controls,camera:cam},dt)=>{
     if(!interactive){
-      const ang=Math.PI/4+(motionOK.current?Math.sin(clock.elapsedTime*.075)*.042:0);
+      // Own orbit time, so a suspended hero resumes at the same angle.
+      orbit.current+=Math.min(dt,.1);
+      const ang=Math.PI/4+(motionOK.current?Math.sin(orbit.current*.075)*.042:0);
       cam.position.set(center+Math.sin(ang)*n*2.26,n*1.48,center+Math.cos(ang)*n*2.26);
       cam.lookAt(center,.45,center);
     }else if(controls&&"target" in controls){
       const target=controls.target as T.Vector3, limit=n*.52;
       const r=selected===null?undefined:getState().robots.find(r=>r.id===selected);
       const k=motionOK.current?1-Math.exp(-Math.min(dt,.1)*5.2):1;
-      const margin=Math.min(65,size.width*.1)/(cam as T.OrthographicCamera).zoom*Math.SQRT1_2;
+      const margin=game&&hasSidePanel(size.width)?0:Math.min(65,size.width*.1)/(cam as T.OrthographicCamera).zoom*Math.SQRT1_2;
       const aimX=r?target.x+(r.pos.x+margin-target.x)*k:target.x;
       const aimZ=r?target.z+(r.pos.y-margin-target.z)*k:target.z;
       const x=T.MathUtils.clamp(aimX,center-limit,center+limit);
@@ -82,7 +82,15 @@ const clearSky=new T.Color("#ffffff"),rainSky=new T.Color("#c8dced");
 type Portal=RefObject<HTMLElement>;
 function Scene({getState,interactive=false,onRobotClick,portal,selected,release}:Props&{portal:Portal}&Tracking) {
   const world=getState().world;
-  const rollout=useRef(Infinity),previous=useRef<typeof world|null>(null);
+  const rollout=useRef(Infinity),previous=useRef<typeof world|null>(null),seen=useRef(0);
+  // R3F zeroes clock.elapsedTime whenever frameloop changes (and a stray "never"
+  // frame sets it to a raw timestamp). Carry it across a suspension so
+  // elapsedTime-driven animations (Fleet, TowTruck, ...) continue.
+  useFrame(({clock,frameloop},dt)=>{
+    const live=frameloop!=="never";
+    if(!live||clock.elapsedTime<seen.current)clock.elapsedTime=seen.current+(live?Math.min(dt,.1):0);
+    seen.current=clock.elapsedTime;
+  },-4);
   useFrame((_,dt)=>{
     if(previous.current!==world){
       previous.current=world;rollout.current=beginRollout(getState())?0:Infinity;
@@ -107,6 +115,7 @@ function Scene({getState,interactive=false,onRobotClick,portal,selected,release}
 }
 
 export default function World(props:Props) {
+  const {active=true}=props;
   const portal=useRef<HTMLDivElement>(null!);
   const [selected,setSelected]=useState<number|null>(null);
   const release=useCallback(()=>setSelected(null),[]);
@@ -119,7 +128,7 @@ export default function World(props:Props) {
   return <div className={props.className} role={props.interactive?"region":"img"} aria-label="Live isometric miniature city with eight autonomous delivery robots"
     style={{width:"100%",height:"100%",overflow:"hidden",position:"relative",isolation:"isolate",background:palette.paper}}>
     <div ref={portal} style={{position:"absolute",inset:0,zIndex:2,pointerEvents:"none"}}/>
-    <Canvas orthographic shadows={{type:T.PCFShadowMap}} dpr={[1,1.5]} camera={{near:.1,far:600}} gl={{antialias:true,alpha:false}}
+    <Canvas frameloop={active?"always":"never"} orthographic shadows={{type:T.PCFShadowMap}} dpr={[1,1.5]} camera={{near:.1,far:600}} gl={{antialias:true,alpha:false}}
       onPointerMissed={release} onCreated={({gl})=>{gl.toneMapping=T.NoToneMapping;}}>
       <Scene {...props} onRobotClick={props.interactive?choose:props.onRobotClick} portal={portal} selected={selected} release={release}/>
     </Canvas>

@@ -3,6 +3,7 @@
 .coach { padding-block: 12px; border-block-end: 1px solid #dedbd3; margin-bottom: 12px; }
 .coach p, .histogram p { margin: 4px 0; font-size: 12px; color: #69686c; }
 .coach ul { padding: 0; margin: 5px 0 0; list-style: none; font-size: 13px; font-weight: 550; }
+.coach button { margin-top: 4px; padding: 3px 10px; border: 1px solid #dedbd3; border-radius: 12px; font-size: 12px; }
 .tabs { display: flex; gap: 4px; margin-top: 12px; }
 .tabs button { padding: 3px 8px; border: 1px solid #dedbd3; border-radius: 12px; font-size: 12px; }
 .tabs button[aria-pressed=true] { background: #17171b; color: #f7f6f2; }
