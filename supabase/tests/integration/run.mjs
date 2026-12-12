@@ -51,9 +51,11 @@ function payload(day, nickname, player_hash, extra = {}) {
   };
 }
 
-function fileSql(run, limit = 100, ipLimit = 100) {
-  return `select public.file_run_v2(${quote(JSON.stringify(run))}::jsonb, ${limit}, ${ipLimit});`;
+function fileSql(run, limit = 100, ipLimit = 100, fn = 'file_run_v2') {
+  return `select public.${fn}(${quote(JSON.stringify(run))}::jsonb, ${limit}, ${ipLimit});`;
 }
+
+const fileSqlV3 = (run, limit, ipLimit) => fileSql(run, limit, ipLimit, 'file_run_v3');
 
 function state(error) {
   assert.equal(error.code, 3, error.message); // psql script failed with ON_ERROR_STOP, not a transport error.
@@ -391,8 +393,10 @@ function suite(mode) {
     return records;
   }
 
-  check('M1 all six migrations apply in filename order', async () => {
-    assert.equal(files.length, 6);
+  check('M1 all seven migrations apply in filename order', async () => {
+    // The seventh and last is the additive contest_boards migration (M3 phase 1).
+    assert.equal(files.length, 7);
+    assert.ok(files.at(-1).endsWith('20261212040211_contest_boards.sql'), files.at(-1));
     // seed_bigint:1; also exercised by the > int32 seed on every fixture.
     assert.equal(await scalar(`select format_type(atttypid, atttypmod) from pg_attribute
       where attrelid = 'public.runs'::regclass and attname = 'seed';`), 'bigint');
@@ -423,24 +427,30 @@ function suite(mode) {
       where oid = 'public.loophole_stats'::regclass;`), 't');
   });
 
-  check('G1 API roles cannot read tables/view or insert runs', async () => {
-    // explicit_grants:2-3 followed by lock_runs:5-6.
+  check('G1 API roles cannot read tables/views, call the v3 gate or insert runs', async () => {
+    // explicit_grants:2-3 followed by lock_runs:5-6; contest_boards revokes at creation.
     for (const role of ['anon', 'authenticated']) {
-      for (const sql of ['select * from public.runs;', 'select * from public.loophole_stats;', 'insert into public.runs default values;']) {
+      for (const sql of ['select * from public.runs;', 'select * from public.loophole_stats;', 'insert into public.runs default values;',
+        'select * from public.contest_runs;', 'select * from public.contest_loophole_stats;',
+        'insert into public.contest_runs default values;', "select * from public.run_gate_v3('Ada', null, null);"]) {
         await denied(query(`set role ${role};\n${sql}`), '42501');
       }
     }
   });
 
-  check('G2/G3 all five RPCs are service-only, including PUBLIC ACLs', async () => {
-    // harden_runs:93-96; ip_rate_limit:71-74. Default function ACLs include PUBLIC execute.
+  // public, anon, authenticated, service_role, then whether the stored ACL grants PUBLIC execute.
+  const executeAcl = (sig) => scalar(`select has_function_privilege('public', oid, 'EXECUTE'),
+    has_function_privilege('anon', oid, 'EXECUTE'), has_function_privilege('authenticated', oid, 'EXECUTE'),
+    has_function_privilege('service_role', oid, 'EXECUTE'),
+    exists(select from aclexplode(coalesce(proacl, acldefault('f', proowner))) where grantee = 0 and privilege_type = 'EXECUTE')
+    from pg_proc where oid = ${quote(`public.${sig}`)}::regprocedure;`);
+  const contestRpcs = ['contest_board_rows(text,text,date,int,text)', 'run_gate_v3(text,text,text)', 'file_run_v3(jsonb,int,int)'];
+
+  check('G2/G3 all eight RPCs are service-only, including PUBLIC ACLs', async () => {
+    // harden_runs:93-96; ip_rate_limit:71-74; contest_boards revoke/grant. Default function ACLs include PUBLIC execute.
     for (const sig of ['run_gate(text,text)', 'file_run(jsonb,int)', 'board_rows(date,int,text)',
-      'run_gate_v2(text,text,text)', 'file_run_v2(jsonb,int,int)']) {
-      const acl = await scalar(`select has_function_privilege('public', oid, 'EXECUTE'),
-        has_function_privilege('anon', oid, 'EXECUTE'), has_function_privilege('authenticated', oid, 'EXECUTE'),
-        has_function_privilege('service_role', oid, 'EXECUTE'),
-        exists(select from aclexplode(coalesce(proacl, acldefault('f', proowner))) where grantee = 0 and privilege_type = 'EXECUTE')
-        from pg_proc where oid = ${quote(`public.${sig}`)}::regprocedure;`);
+      'run_gate_v2(text,text,text)', 'file_run_v2(jsonb,int,int)', ...contestRpcs]) {
+      const acl = await executeAcl(sig);
       assert.equal(acl, 'f|f|f|t|f', `${sig}: ${acl}`);
     }
     await denied(query("set role anon; select * from public.run_gate_v2('Ada', null, null);"), '42501');
@@ -643,13 +653,14 @@ function suite(mode) {
 
   // Start independent psql processes. Do not release any RPC until all backends have SET ROLE.
   // ip_rate_limit:36-53 serializes by lower(name), then player, then IP; never retry a failure.
-  async function race(runs, limit = 100, ipLimit = 100) {
+  // `build` renders each call; it defaults to file_run_v2 and the contest checks pass file_run_v3.
+  async function race(runs, limit = 100, ipLimit = 100, build = fileSql) {
     assert.ok(runs.length > 0 && runs.length <= 12);
     let ready = 0, release;
     const gate = new Promise((resolve) => { release = resolve; });
     const checkpoint = { sql: service, wait() { if (++ready === runs.length) release(); return gate; } };
     const outcomes = await Promise.allSettled(runs.map((run) =>
-      cluster.query(db, fileSql(run, limit, ipLimit), checkpoint).then(JSON.parse)));
+      cluster.query(db, build(run, limit, ipLimit), checkpoint).then(JSON.parse)));
     const receipts = [], codes = [];
     for (const outcome of outcomes) {
       if (outcome.status === 'fulfilled') receipts.push(outcome.value);
@@ -731,5 +742,519 @@ function suite(mode) {
     for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
     assert.deepEqual(await snapshot, []);
     assert.deepEqual((await board(22)).map((r) => r.nickname).sort(), ['Live0', 'Live1']);
+  });
+
+  // M3 phase 1 (contest_boards). These fixtures use February 2031 and N-prefixed names and
+  // players, so they share no date, name, player or IP bucket with the Depot checks above.
+  const cdate = (day) => `2031-02-${String(day).padStart(2, '0')}`;
+  const legacy = (day, nickname, player_hash, extra = {}) =>
+    ({ ...payload(1, nickname, player_hash), shift_date: cdate(day), ...extra });
+  const entry = (world_id, scenario, day, nickname, player_hash, extra = {}) =>
+    ({ world_id, scenario, ...legacy(day, nickname, player_hash, extra) });
+  const depot = (...args) => entry('depot', 'daily', ...args);
+  const city = (...args) => entry('clean-city', 'daily', ...args);
+  const file3 = (run, limit, ipLimit) => rpc(fileSqlV3(run, limit, ipLimit));
+  const ccount = async (where = 'true') => Number(await scalar(`select count(*) from public.contest_runs where ${where};`));
+  const totals = async () => [await count(), await ccount()];
+  const onDate = (day) => `shift_date = ${quote(cdate(day))}`;
+  const inKey = (world, scenario, day, version = 2) =>
+    `world_id = ${quote(world)} and scenario = ${quote(scenario)} and ${onDate(day)} and sim_version = ${version}`;
+  const jsonRows = async (sql) => {
+    const rows = await scalar(service + sql);
+    return rows ? rows.split('\n').map((row) => JSON.parse(row)) : [];
+  };
+  const legacyBoard = (day, kind = 'top', version = 2) =>
+    jsonRows(`select row_to_json(b) from public.board_rows(${quote(cdate(day))}, ${version}, ${quote(kind)}) b;`);
+  const cboard = (world, scenario, day, kind = 'top', version = 2) => jsonRows(`select row_to_json(b)
+    from public.contest_board_rows(${quote(world)}, ${quote(scenario)}, ${quote(cdate(day))}, ${version}, ${quote(kind)}) b;`);
+  const gate3 = (name, player, ip) => rpc(`select row_to_json(g) from public.run_gate_v3(${quote(name)}, ${quote(player)}, ${quote(ip)}) g;`);
+
+  // The contest_runs twin of seed(): only this superuser path can set IDs, first flags or created_at.
+  async function cseed(runs, fallbackTime = 'now()') {
+    const records = runs.map((run) => ({ id: randomUUID(), first_attempt: false, ...run }));
+    const cols = 'id, world_id, scenario, first_attempt, shift_date, sim_version, seed, nickname, player_hash, ip_hash, memos, profit, robot_credits, ledger, stats, loopholes';
+    await query(`insert into public.contest_runs (${cols}, created_at)
+      select ${cols}, coalesce(created_at, ${fallbackTime})
+      from jsonb_populate_recordset(null::public.contest_runs, ${quote(JSON.stringify(records))}::jsonb);`);
+    return records;
+  }
+
+  check('N1 contest_runs schema, contest-key and slug constraints, indexes and invoker view', async () => {
+    // contest_boards: the new table mirrors runs plus the contest key; runs itself gains nothing.
+    const columns = (rel) => scalar(`select string_agg(attname || ' ' || format_type(atttypid, atttypmod)
+      || case when attnotnull then ' not null' else '' end, ', ' order by attnum) from pg_attribute
+      where attrelid = ${quote(rel)}::regclass and attnum > 0 and not attisdropped;`);
+    assert.equal(await columns('public.contest_runs'), ['id uuid not null', 'world_id text not null', 'scenario text not null',
+      'shift_date date not null', 'sim_version integer not null', 'seed bigint not null', 'nickname text not null',
+      'player_hash text', 'ip_hash text', 'first_attempt boolean not null', 'memos jsonb not null',
+      'profit numeric(12,2) not null', 'robot_credits numeric(12,2) not null', 'ledger jsonb not null', 'stats jsonb not null',
+      'loopholes text[] not null', 'created_at timestamp with time zone not null'].join(', '));
+    assert.equal(await columns('public.runs'), ['id uuid not null', 'shift_date date not null', 'seed bigint not null',
+      'nickname text not null', 'memos jsonb not null', 'profit numeric(12,2) not null', 'robot_credits numeric(12,2) not null',
+      'ledger jsonb not null', 'stats jsonb not null', 'loopholes text[] not null', 'created_at timestamp with time zone not null',
+      'sim_version integer not null', 'player_hash text', 'first_attempt boolean not null', 'ip_hash text'].join(', '));
+    assert.equal(await scalar(`select count(*) from pg_attribute where attrelid = 'public.runs'::regclass
+      and attname in ('world_id', 'scenario');`), '0');
+    assert.equal(await columns('public.contest_loophole_stats'),
+      'world_id text, scenario text, shift_date date, sim_version integer, loophole text, runs integer');
+    // No sim_version default: the route supplies it. id and created_at come only from these defaults.
+    assert.equal(await scalar(`select string_agg(a.attname || '=' || pg_get_expr(d.adbin, d.adrelid), ', ' order by a.attnum)
+      from pg_attrdef d join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
+      where d.adrelid = 'public.contest_runs'::regclass;`),
+      "id=gen_random_uuid(), first_attempt=false, loopholes='{}'::text[], created_at=now()");
+    assert.equal(await scalar(`select string_agg(conname, ', ' order by conname) from pg_constraint
+      where conrelid = 'public.contest_runs'::regclass;`), 'contest_runs_nickname_check, contest_runs_not_depot_daily, '
+      + 'contest_runs_pkey, contest_runs_scenario_slug, contest_runs_sim_version_check, contest_runs_world_slug');
+
+    assert.equal(await scalar(`select relrowsecurity from pg_class where oid = 'public.contest_runs'::regclass;`), 't');
+    assert.equal(await scalar(`select count(*) from pg_policy where polrelid = 'public.contest_runs'::regclass;`), '0');
+    assert.equal(await scalar(`select count(*) from pg_trigger
+      where tgrelid in ('public.contest_runs'::regclass, 'public.runs'::regclass);`), '0');
+    assert.equal(await scalar(`select 'security_invoker=true' = any(reloptions) from pg_class
+      where oid = 'public.contest_loophole_stats'::regclass;`), 't');
+
+    const indexes = async (rel, column) => (await scalar(`select ${column} from pg_index i join pg_class c on c.oid = i.indexrelid
+      where i.indrelid = ${quote(rel)}::regclass and i.indisvalid and i.indisready;`)).split('\n').sort();
+    const on = 'ON public.contest_runs USING btree';
+    assert.deepEqual(await indexes('public.contest_runs', 'pg_get_indexdef(i.indexrelid)'), [
+      `CREATE INDEX contest_runs_board_idx ${on} (world_id, scenario, shift_date, sim_version, profit DESC)`,
+      `CREATE INDEX contest_runs_ip_recent_idx ${on} (ip_hash, created_at) WHERE (ip_hash IS NOT NULL)`,
+      `CREATE INDEX contest_runs_name_idx ${on} (lower(nickname), created_at)`,
+      `CREATE INDEX contest_runs_player_recent_idx ${on} (player_hash, created_at) WHERE (player_hash IS NOT NULL)`,
+      // The first-filed key is the player plus the whole contest key, for first filings only.
+      `CREATE UNIQUE INDEX contest_runs_first_attempt_idx ${on} (player_hash, world_id, scenario, shift_date, sim_version) WHERE first_attempt`,
+      `CREATE UNIQUE INDEX contest_runs_pkey ${on} (id)`,
+    ]);
+    assert.deepEqual(await indexes('public.runs', 'c.relname'), ['runs_board_idx', 'runs_first_attempt_idx', 'runs_ip_recent_idx',
+      'runs_name_idx', 'runs_pkey', 'runs_player_recent_idx', 'runs_versioned_board_idx']);
+    // The migration adds exactly one table, one view and three functions to the schema.
+    assert.equal(await scalar(`select string_agg(relname, ', ' order by relname) from pg_class
+      where relnamespace = 'public'::regnamespace and relkind not in ('i', 'c');`),
+      'contest_loophole_stats, contest_runs, loophole_stats, runs');
+    assert.equal(await scalar(`select string_agg(proname, ', ' order by proname) from pg_proc
+      where pronamespace = 'public'::regnamespace;`),
+      'board_rows, contest_board_rows, file_run, file_run_v2, file_run_v3, run_gate, run_gate_v2, run_gate_v3');
+
+    // Superuser inserts reach the CHECKs directly; file_run_v3 never sends Depot daily here. Nothing is kept.
+    const insert = (over) => `begin;
+      insert into public.contest_runs (world_id, scenario, shift_date, sim_version, seed, nickname, memos, profit, robot_credits, ledger, stats)
+      select world_id, scenario, shift_date, sim_version, seed, nickname, memos, profit, robot_credits, ledger, stats
+      from jsonb_populate_record(null::public.contest_runs, ${quote(JSON.stringify({ ...city(1, 'N1', null), ...over }))}::jsonb);
+      rollback;`;
+    await denied(query(insert({ world_id: 'depot', scenario: 'daily' })), '23514', '"contest_runs_not_depot_daily"');
+    for (const key of [{ world_id: 'depot', scenario: 'sprint' }, { world_id: 'clean-city', scenario: 'daily' },
+      { world_id: 'daily', scenario: 'depot' }]) await query(insert(key));
+    const rejected = ['', 'Depot', 'clean city', 'a'.repeat(41), '-depot', 'depot-', 'clean--city', 'clean_city', 'depot\n'];
+    const accepted = ['a', '7', 'a'.repeat(40), 'clean-city-2'];
+    for (const [column, constraint] of [['world_id', 'contest_runs_world_slug'], ['scenario', 'contest_runs_scenario_slug']]) {
+      for (const slug of rejected) await denied(query(insert({ [column]: slug })), '23514', `"${constraint}"`);
+      for (const slug of accepted) await query(insert({ [column]: slug }));
+      await denied(query(insert({ [column]: null })), '23502');
+    }
+    for (const sim_version of [0, -1]) await denied(query(insert({ sim_version })), '23514', '"contest_runs_sim_version_check"');
+    for (const nickname of ['', 'a'.repeat(21)]) await denied(query(insert({ nickname })), '23514', '"contest_runs_nickname_check"');
+    assert.equal(await ccount(`nickname = 'N1'`), 0);
+  });
+
+  check('N2 exact contest grants: nothing for API roles, service_role SELECT/INSERT only', async () => {
+    // contest_boards revokes from PUBLIC and all three roles first, so simulated platform
+    // defaults leave nothing behind and both modes must agree exactly.
+    const effective = (role, rel) => scalar(`select coalesce(string_agg(privilege_type, ',' order by privilege_type), '')
+      from pg_class, lateral aclexplode(acldefault('r', relowner)) where oid = ${quote(rel)}::regclass
+      and grantee = relowner and has_table_privilege(${quote(role)}, oid, privilege_type);`);
+    const stored = (rel) => scalar(`select coalesce(string_agg(entry, '; ' order by entry), '') from (
+      select coalesce(g.rolname, 'PUBLIC') || ': ' || string_agg(a.privilege_type, ',' order by a.privilege_type) as entry
+      from pg_class c cross join lateral aclexplode(c.relacl) a left join pg_roles g on g.oid = a.grantee
+      where c.oid = ${quote(rel)}::regclass and a.grantee <> c.relowner group by g.rolname) entries;`);
+    for (const [rel, expected] of [['public.contest_runs', 'INSERT,SELECT'], ['public.contest_loophole_stats', 'SELECT']]) {
+      // Guard against a vacuous enumeration: the owner must hold every table privilege type.
+      const all = (await effective('postgres', rel)).split(',');
+      for (const p of ['DELETE', 'INSERT', 'REFERENCES', 'SELECT', 'TRIGGER', 'TRUNCATE', 'UPDATE']) assert.ok(all.includes(p), `${rel}: ${all}`);
+      for (const role of ['anon', 'authenticated', 'public']) {
+        assert.equal(await effective(role, rel), '', `${role} on ${rel}`);
+        assert.equal(await scalar(`select has_any_column_privilege(${quote(role)}, ${quote(rel)}, 'SELECT, INSERT, UPDATE, REFERENCES');`),
+          'f', `${role} columns on ${rel}`);
+      }
+      assert.equal(await effective('service_role', rel), expected, rel);
+      assert.equal(await stored(rel), `service_role: ${expected}`, rel);
+    }
+    for (const sql of ['update public.contest_runs set profit = 0;', 'delete from public.contest_runs;', 'truncate public.contest_runs;']) {
+      await denied(query(service + sql), '42501');
+    }
+
+    for (const sig of contestRpcs) {
+      assert.equal(await executeAcl(sig), 'f|f|f|t|f', sig);
+      assert.equal(await scalar(`select prosecdef, array_to_string(proconfig, ',') from pg_proc
+        where oid = ${quote(`public.${sig}`)}::regprocedure;`), 'f|search_path=""', sig);
+    }
+    for (const role of ['anon', 'authenticated']) {
+      for (const sql of ["select public.file_run_v3('{}'::jsonb, 1, 1);", "select * from public.run_gate_v3('Ada', null, null);",
+        "select * from public.contest_board_rows('clean-city', 'daily', '2031-02-01', 2, 'top');"]) {
+        await denied(query(`set role ${role};\n${sql}`), '42501');
+      }
+    }
+  });
+
+  check('N3 one player is first filed once per contest key; the two stores stay disjoint', async () => {
+    // file_run_v3 routes Depot daily to runs and every other key to contest_runs, each with its own first flag.
+    const keys = [['depot', 'daily'], ['depot', 'sprint'], ['clean-city', 'daily']];
+    const run = ([world, scenario], extra) => entry(world, scenario, 3, 'N3-Iso', 'n3-iso', extra);
+    for (const key of keys) assert.deepEqual(await file3(run(key)), { firstAttempt: true, totalRuns: 1, lowerRuns: 0, rank: 1 });
+    for (const key of keys) assert.deepEqual(await file3(run(key)), { firstAttempt: false, totalRuns: 2, lowerRuns: 0, rank: 1 });
+    assert.equal(await count(onDate(3)), 2);
+    assert.equal(await count(`${onDate(3)} and first_attempt`), 1);
+    assert.equal(await ccount(onDate(3)), 4);
+    for (const [world, scenario] of keys.slice(1)) {
+      assert.equal(await ccount(inKey(world, scenario, 3)), 2);
+      assert.equal(await ccount(`${inKey(world, scenario, 3)} and first_attempt`), 1);
+    }
+    // Version and date are part of the key in the contest store too.
+    assert.equal((await file3(run(keys[2], { sim_version: 3 }))).firstAttempt, true);
+    assert.equal((await file3(run(keys[2], { shift_date: cdate(26) }))).firstAttempt, true);
+    assert.equal(await ccount(inKey('clean-city', 'daily', 3)), 2);
+    assert.equal(await ccount(`world_id = 'depot' and scenario = 'daily'`), 0);
+  });
+
+  check('N4 receipts rank and count within one contest key, in both directions', async () => {
+    // file_run_v3 computes the v2 receipt formula over the scoped store and key only.
+    await cseed([
+      ...[100, 100, 50, 50, 10].map((profit, i) => city(4, `N4-${'ABCDE'[i]}`, `n4-${i}`, { profit })),
+      city(4, 'N4-A', 'n4-0', { profit: 110 }),
+      city(4, 'N4-Ver', 'n4-ver', { profit: 999, sim_version: 3 }),
+      city(28, 'N4-Day', 'n4-day', { profit: 999 }),
+      entry('clean-city', 'sprint', 4, 'N4-Scn', 'n4-scn', { profit: 999 }),
+      ...[999, 999, 1, 1].map((profit, i) => entry('depot', 'sprint', 4, `N4-P${i}`, `n4-p${i}`, { profit })),
+    ]);
+    await seed([999, 999, 999].map((profit, i) => legacy(4, `N4-R${i}`, `n4-r${i}`, { profit })));
+    // Better scores in Depot daily, Depot sprint and other clean-city keys do not move a clean-city daily receipt.
+    assert.deepEqual(await file3(city(4, 'N4-F', 'n4-f')), { firstAttempt: true, rank: 3, totalRuns: 7, lowerRuns: 1 });
+    assert.deepEqual(await file3(city(4, 'N4-I', 'n4-i', { profit: 120 })), { firstAttempt: true, rank: 1, totalRuns: 8, lowerRuns: 7 });
+    assert.deepEqual(await file3(entry('depot', 'sprint', 4, 'N4-H', 'n4-h')), { firstAttempt: true, rank: 3, totalRuns: 5, lowerRuns: 2 });
+    // The reverse: contest rows never count on the Depot daily board, through v3 or the legacy v2 RPC.
+    assert.deepEqual(await file3(depot(4, 'N4-G', 'n4-g')), { firstAttempt: true, rank: 4, totalRuns: 4, lowerRuns: 0 });
+    assert.deepEqual(await file(legacy(4, 'N4-J', 'n4-j', { profit: 5 })), { firstAttempt: true, rank: 5, totalRuns: 5, lowerRuns: 0 });
+  });
+
+  check('N5 contest boards: key isolation, dedupe, ties, shame, firstTry, projection and Depot parity', async () => {
+    // contest_board_rows repeats the board_rows expressions over contest_runs, and delegates Depot daily.
+    const uuid = (store, n) => `${store}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    // [nickname, profit, robot_credits, first_attempt, created hour, id ordinal (defaults to the index)].
+    // Cy is inserted before Di but has the greater id; they tie on score and created_at.
+    // The earliest 120 (N5-BO) has the greatest id of all, so created_at must be compared before id.
+    const fixture = [
+      ['N5-Bo', 80, 0, true, 0], ['n5-bo', 120, 0, false, 2], ['N5-BO', 120, 0, false, 1, 95],
+      ['N5-Cy', 120, 0, false, 3, 90], ['N5-Di', 120, 0, false, 3],
+      ['N5-Tax', -1, 10, true, 4], ['n5-tax', -20, 90, false, 5],
+      ['N5-Debt', -4, 70, true, 6], ['n5-debt', -2, 20, true, 7],
+      ['N5-Fine', -3, 60, false, 8], ['N5-Fee', -5, 50, true, 9],
+      ...range(5, (i) => [`N5-P${i}`, i + 1, 0, false, 10 + i]),
+    ];
+    const rows = (store, make) => fixture.map(([nickname, profit, robot_credits, first_attempt, hour, n], i) =>
+      make(5, nickname, `n5-${i}`, {
+        id: uuid(store, n ?? i), profit, robot_credits, first_attempt,
+        created_at: `2031-02-05T${String(hour).padStart(2, '0')}:00:00Z`,
+        memos: [{ policy: 'old' }, { policy: `last-${i}` }],
+      }));
+    // Identical rows, once as Depot daily in runs and once as clean-city daily in contest_runs.
+    const seeded = { 1: await seed(rows(1, legacy)), 2: await cseed(rows(2, city)) };
+    // High scorers and heavy shame candidates in every neighbouring key, plus other Depot versions and dates.
+    const noise = [['clean-city', 'daily', 5, 3], ['clean-city', 'daily', 27, 2], ['clean-city', 'sprint', 5, 2], ['other-city', 'daily', 5, 2]]
+      .flatMap(([world, scenario, day, sim_version], k) => [[999, 0], [-999, 999]].map(([profit, robot_credits], j) =>
+        entry(world, scenario, day, `N5-X${k}${j}`, `n5-x${k}${j}`, { sim_version, profit, robot_credits, first_attempt: true })));
+    await cseed(noise);
+    const omit = (...keys) => row => Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)));
+    await seed(noise.slice(0, 4).map(omit('world_id', 'scenario')));
+
+    const strip = omit('id');
+    const top = [2, 4, 3, 15, 14, 13, 12, 11, 5, 8];
+    for (const [kind, expected] of [['top', top], ['shame', [6, 7, 9]], ['firstTry', [0, 5, 8, 10]], ['nope', top], [null, [5, 8, 10]]]) {
+      const contest = await cboard('clean-city', 'daily', 5, kind);
+      const depotDaily = await legacyBoard(5, kind);
+      assert.deepEqual(contest.map((r) => r.id), expected.map((i) => seeded[2][i].id), `contest ${kind}`);
+      assert.deepEqual(depotDaily.map((r) => r.id), expected.map((i) => seeded[1][i].id), `board_rows ${kind}`);
+      assert.deepEqual(contest.map(strip), depotDaily.map(strip), `parity ${kind}`);
+      assert.deepEqual(await cboard('depot', 'daily', 5, kind), depotDaily, `delegation ${kind}`);
+      for (const [j, row] of contest.entries()) {
+        const [nickname, profit, robot_credits] = fixture[expected[j]];
+        assert.deepEqual(Object.keys(row), ['id', 'nickname', 'profit', 'robot_credits', 'loopholes', 'memos', 'created_at']);
+        assert.deepEqual([row.nickname, row.profit, row.robot_credits], [nickname, profit, robot_credits]);
+        assert.deepEqual(row.memos, [{ policy: `last-${expected[j]}` }]);
+      }
+    }
+    assert.deepEqual((await cboard('clean-city', 'sprint', 5)).map((r) => r.nickname), ['N5-X20', 'N5-X21']);
+    assert.deepEqual((await cboard('clean-city', 'daily', 5, 'shame', 3)).map((r) => r.nickname), ['N5-X01']);
+    assert.deepEqual((await cboard('depot', 'daily', 5, 'top', 3)).map((r) => r.nickname), ['N5-X00', 'N5-X01']);
+    assert.deepEqual(await cboard('clean-city', 'heats', 5), []);
+    assert.deepEqual(await cboard(null, 'daily', 5), []);
+    note('CHARACTERIZATION an unknown contest board name (nope) returns the main board, as board_rows does.');
+  });
+
+  check('N6 a nickname has one owner across both stores', async () => {
+    // run_gate_v3 reads runs and contest_runs; file_run_v3 rechecks it under the v2 lock order.
+    await file3(depot(9, 'N6-Ada', 'n6-a'));
+    assert.deepEqual(await gate3('n6-ADA', 'n6-b', null), { conflicting_owner: 'n6-a', recent_count: 0, recent_ip_count: 0 });
+    await denied(file3(city(9, 'n6-ADA', 'n6-b')), 'PT409', 'Claimed nickname');
+    await denied(file3(city(9, 'N6-Ada', null)), 'PT409');
+    await file3(city(9, 'N6-Bea', 'n6-c'));
+    assert.deepEqual(await gate3('N6-BEA', 'n6-d', null), { conflicting_owner: 'n6-c', recent_count: 0, recent_ip_count: 0 });
+    await denied(file3(depot(9, 'n6-bea', 'n6-d')), 'PT409');
+    await denied(file3(entry('depot', 'sprint', 9, 'N6-BEA', 'n6-d')), 'PT409');
+    // A name claimed through the legacy v2 RPC is owned in every contest as well.
+    await file(legacy(9, 'N6-Cal', 'n6-e'));
+    await denied(file3(city(9, 'n6-cal', 'n6-f')), 'PT409');
+    assert.deepEqual([await count(onDate(9)), await ccount(onDate(9))], [2, 1]);
+    // Owners keep their names in the other store; an unclaimed anonymous name is not ownership.
+    assert.equal((await file3(city(9, 'n6-ada', 'n6-a'))).firstAttempt, true);
+    assert.equal((await file3(depot(9, 'N6-BEA', 'n6-c'))).firstAttempt, true);
+    assert.deepEqual(await gate3('N6-Ada', 'n6-a', null), { conflicting_owner: null, recent_count: 2, recent_ip_count: 0 });
+    assert.equal((await file3(city(9, 'N6-Anon', null), 100, 0)).firstAttempt, false);
+    assert.equal((await file3(depot(9, 'n6-anon', 'n6-g'))).firstAttempt, true);
+    assert.deepEqual([await count(onDate(9)), await ccount(onDate(9))], [4, 3]);
+  });
+
+  check('N6 player, anonymous and IP limits count both stores', async () => {
+    // run_gate_v3 counts recent rows over the union, by created_at and not by contest.
+    await file3(depot(10, 'N6-L1', 'n6-lim'), 2);
+    await file3(city(10, 'N6-L2', 'n6-lim'), 2);
+    assert.deepEqual(await gate3('N6-L3', 'n6-lim', null), { conflicting_owner: null, recent_count: 2, recent_ip_count: 0 });
+    let initial = await totals();
+    for (const make of [(...args) => entry('depot', 'sprint', ...args), depot, city]) {
+      await denied(file3(make(10, 'N6-L3', 'n6-lim'), 2), 'PT429', 'Too many submissions');
+    }
+    assert.deepEqual(await totals(), initial);
+
+    await file3(depot(10, 'N6-Zed', null), 1);
+    await denied(file3(city(10, 'n6-zed', null), 1), 'PT429');
+    await file3(city(10, 'N6-Yan', null), 1);
+    await denied(file3(depot(10, 'n6-YAN', null), 1), 'PT429');
+
+    const shared = (make, i, ip_hash = 'n6-shared') => make(10, `N6-IP${i}`, `n6-ip${i}`, { ip_hash });
+    await file3(shared(depot, 0), 1, 2);
+    await file3(shared(city, 1), 1, 2);
+    assert.deepEqual(await gate3('N6-IP2', 'n6-ip2', 'n6-shared'), { conflicting_owner: null, recent_count: 0, recent_ip_count: 2 });
+    initial = await totals();
+    for (const make of [(...args) => entry('depot', 'sprint', ...args), depot, city]) {
+      await denied(file3(shared(make, 2), 1, 2), 'PT429');
+    }
+    assert.deepEqual(await totals(), initial);
+    await file3(shared(city, 2, 'n6-other'), 1, 2);
+    await file3(shared(depot, 3, null), 1, 0);
+
+    // Rows older than ten minutes in either store are outside both windows.
+    const old = { ip_hash: 'n6-old-ip' };
+    await seed([legacy(10, 'N6-Old', 'n6-old', old)], "now() - interval '11 minutes'");
+    await cseed([city(10, 'N6-Old', 'n6-old', old)], "now() - interval '11 minutes'");
+    assert.deepEqual(await gate3('N6-Old', 'n6-old', 'n6-old-ip'), { conflicting_owner: null, recent_count: 0, recent_ip_count: 0 });
+    assert.equal((await file3(entry('depot', 'sprint', 10, 'N6-Old', 'n6-old', old), 1, 1)).firstAttempt, true);
+  });
+
+  check('N7 legacy v2 RPCs, board_rows and loophole_stats still serve Depot daily', async () => {
+    assert.deepEqual(await file(legacy(11, 'N7-Leg', 'n7-a')), { firstAttempt: true, totalRuns: 1, lowerRuns: 0, rank: 1 });
+    // A v3 Depot daily filing lands in runs, so every legacy reader and writer sees it.
+    assert.deepEqual(await file3(depot(11, 'N7-New', 'n7-b', { profit: 60 })), { firstAttempt: true, totalRuns: 2, lowerRuns: 1, rank: 1 });
+    const rows = await legacyBoard(11);
+    assert.deepEqual(rows.map((r) => r.nickname), ['N7-New', 'N7-Leg']);
+    assert.deepEqual(await cboard('depot', 'daily', 11), rows);
+    assert.deepEqual(await gate('n7-NEW', 'n7-x', null), { conflicting_owner: 'n7-b', recent_count: 0, recent_ip_count: 0 });
+    await denied(file(legacy(11, 'n7-new', 'n7-x')), 'PT409');
+    assert.equal((await file(legacy(11, 'N7-New', 'n7-b'))).firstAttempt, false);
+    assert.equal((await file3(depot(11, 'N7-Leg', 'n7-a'))).firstAttempt, false);
+    const stats = `select loophole, runs, sim_version from public.loophole_stats where ${onDate(11)};`;
+    assert.equal(await scalar(service + stats), 'fixture|4|2');
+
+    // Known limit until the old route retires: v2 ownership and limits read runs only.
+    await file3(city(11, 'N7-Con', 'n7-c'));
+    assert.deepEqual(await gate3('n7-con', 'n7-x', null), { conflicting_owner: 'n7-c', recent_count: 0, recent_ip_count: 0 });
+    assert.deepEqual(await gate('n7-con', 'n7-x', null), { conflicting_owner: null, recent_count: 0, recent_ip_count: 0 });
+    assert.equal((await gate3('N7-Con', 'n7-c', null)).recent_count, 1);
+    assert.equal((await gate('N7-Con', 'n7-c', null)).recent_count, 0);
+    assert.equal((await file(legacy(11, 'n7-con', 'n7-x'))).firstAttempt, true);
+    note('CHARACTERIZATION legacy run_gate_v2/file_run_v2 read runs only: they cannot see a name claimed, or filings counted, '
+      + 'in contest_runs. Known limit until the old route retires.');
+    // Once a legacy writer has double-claimed a name, v3 refuses both owners.
+    await denied(file3(city(11, 'N7-Con', 'n7-c')), 'PT409');
+    await denied(file3(depot(11, 'N7-Con', 'n7-x')), 'PT409');
+    note('CHARACTERIZATION after a legacy v2 filing double-claims a contest name, file_run_v3 answers PT409 to both owners.');
+    assert.equal(await scalar(service + stats), 'fixture|5|2');
+  });
+
+  check('N7 legacy tables, view and RPCs are defined identically without the contest migration', async () => {
+    // The migration must not alter, drop or re-grant any earlier object.
+    const snapshot = `select line from (
+      select 'function ' || p.oid::regprocedure::text || ' acl=' || coalesce(p.proacl::text, 'default') || E'\\n'
+          || pg_get_functiondef(p.oid) as line
+        from pg_proc p where p.pronamespace = 'public'::regnamespace
+          and p.proname in ('run_gate', 'file_run', 'board_rows', 'run_gate_v2', 'file_run_v2')
+      union all
+      select 'column ' || a.attnum || ' ' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+          || ' notnull=' || a.attnotnull || ' default=' || coalesce(pg_get_expr(d.adbin, d.adrelid), '')
+        from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+        where a.attrelid = 'public.runs'::regclass and a.attnum > 0 and not a.attisdropped
+      union all
+      select 'index ' || pg_get_indexdef(indexrelid) from pg_index where indrelid = 'public.runs'::regclass
+      union all
+      select 'constraint ' || conname || ' ' || pg_get_constraintdef(oid) from pg_constraint
+        where conrelid = 'public.runs'::regclass
+      union all
+      select 'relation ' || relname || ' rls=' || relrowsecurity || ' acl=' || coalesce(relacl::text, 'default')
+          || ' options=' || coalesce(reloptions::text, '')
+        from pg_class where oid in ('public.runs'::regclass, 'public.loophole_stats'::regclass)
+      union all
+      select 'view ' || pg_get_viewdef('public.loophole_stats'::regclass)
+      union all
+      select 'policies ' || count(*) from pg_policy where polrelid = 'public.runs'::regclass
+      union all
+      select 'triggers ' || count(*) from pg_trigger where tgrelid = 'public.runs'::regclass
+    ) s order by line;`;
+    const baseline = await database(mode);
+    await apply(baseline, files.slice(0, -1));
+    const before = await cluster.query(baseline, snapshot);
+    for (const expected of ['function file_run_v2(jsonb,integer,integer)', 'index CREATE UNIQUE INDEX runs_first_attempt_idx',
+      'column 15 ip_hash text', 'relation loophole_stats', 'policies 0', 'triggers 0']) assert.ok(before.includes(expected), expected);
+    assert.equal(await query(snapshot), before);
+  });
+
+  check('N8 caller-supplied id, first_attempt and created_at are ignored; a missing contest key is PT400', async () => {
+    // file_run_v3 inserts explicit columns only and computes first_attempt itself, in either store.
+    const forged = { id: '99999999-9999-4999-8999-999999999999', first_attempt: true, created_at: '2000-01-01T00:00:00Z' };
+    for (const [make, table, name] of [[depot, 'runs', 'N8-Depot'], [city, 'contest_runs', 'N8-City']]) {
+      const player = name.toLowerCase();
+      assert.equal((await file3(make(12, name, player, forged))).firstAttempt, true);
+      assert.equal((await file3(make(12, name, player, forged))).firstAttempt, false);
+      assert.equal((await file3(make(12, `${name}-anon`, null, forged))).firstAttempt, false);
+      // rows | forged id | distinct ids | first flags | recent created_at | anonymous first flags
+      assert.equal(await scalar(`select count(*), count(*) filter (where id = ${quote(forged.id)}), count(distinct id),
+        count(*) filter (where first_attempt), count(*) filter (where created_at > now() - interval '10 minutes'),
+        count(*) filter (where first_attempt and player_hash is null)
+        from public.${table} where ${onDate(12)};`), '3|0|3|1|3|0', table);
+      // The stored created_at is recent, so the forged filings count towards the limit.
+      assert.deepEqual(await gate3(name, player, null), { conflicting_owner: null, recent_count: 2, recent_ip_count: 0 });
+    }
+
+    const initial = await totals();
+    const full = city(12, 'N8-Miss', 'n8-miss');
+    const without = (...keys) => Object.fromEntries(Object.entries(full).filter(([key]) => !keys.includes(key)));
+    for (const run of [without('world_id'), without('scenario'), without('world_id', 'scenario'),
+      { ...full, world_id: null }, { ...full, scenario: null }, { ...depot(12, 'N8-Miss', 'n8-miss'), scenario: undefined }]) {
+      await denied(file3(run), 'PT400', 'Missing contest key');
+    }
+    await denied(query(service + 'select public.file_run_v3(null, 100, 100);'), 'PT400', 'Missing contest key');
+    // Raised before any lock: it returns while another session holds this nickname's advisory lock.
+    await cluster.query(db, 'commit;\n', {
+      sql: "begin;\nselect pg_advisory_xact_lock(1, hashtext('n8-miss'));",
+      wait: () => denied(file3(without('world_id')), 'PT400'),
+    });
+    assert.deepEqual(await totals(), initial);
+  });
+
+  check('N9 rejected v3 filings leave both stores and later receipts unchanged', async () => {
+    // file_run_v3 raises before or during its only INSERT, so a refusal changes nothing in either store.
+    for (const [make, tag] of [[depot, 'Depot'], [city, 'City']]) {
+      const base = make(13, `N9-${tag}`, `n9-${tag}`), next = `n9-${tag}-next`;
+      await file3(base);
+      const initial = await totals();
+      for (const [run, limit, ipLimit, code] of [
+        [{ ...base, player_hash: next }, 10, 10, 'PT409'],
+        [base, 1, 10, 'PT429'],
+        [{ ...base, ip_hash: 'n9-ip' }, 10, 0, 'PT429'],
+        [{ ...base, player_hash: next, nickname: '' }, 10, 10, '23514'],
+      ]) {
+        await denied(file3(run, limit, ipLimit), code);
+        assert.deepEqual(await totals(), initial, `${tag} ${code}`);
+      }
+      assert.deepEqual(await file3({ ...base, nickname: `N9-${tag}-Next`, player_hash: next, profit: 60 }),
+        { firstAttempt: true, totalRuns: 2, lowerRuns: 1, rank: 1 });
+    }
+    // Constraints that exist only on the contest store.
+    const base = city(13, 'N9-City', 'n9-City');
+    const initial = await totals();
+    for (const [bad, constraint] of [[{ world_id: 'Clean City' }, 'contest_runs_world_slug'],
+      [{ scenario: '' }, 'contest_runs_scenario_slug'], [{ sim_version: 0 }, 'contest_runs_sim_version_check']]) {
+      await denied(file3({ ...base, ...bad }), '23514', `"${constraint}"`);
+      assert.deepEqual(await totals(), initial, constraint);
+    }
+    assert.deepEqual(await file3(base), { firstAttempt: false, totalRuns: 3, lowerRuns: 0, rank: 2 });
+  });
+
+  check('N10a only one concurrent claimant owns a name across eight contests', async () => {
+    // The name lock is global: Depot daily (runs) and seven contest keys compete for one nickname.
+    const runs = range(8, (i) => entry(i % 2 ? 'clean-city' : 'depot', i < 2 ? 'daily' : `heat-${i}`, 14, 'N10-Race', `n10-racer${i}`));
+    const { receipts, codes } = await race(runs, 100, 100, fileSqlV3);
+    assert.equal(receipts.length, 1);
+    assert.deepEqual(codes, Array(7).fill('PT409'));
+    const named = "lower(nickname) = 'n10-race'";
+    assert.equal(await count(named) + await ccount(named), 1);
+  });
+
+  for (const [scenario, differentNames] of [['solo', false], ['relay', true]]) {
+    check(`N10b simultaneous same-key first filings under ${differentNames ? 'different names' : 'one name'}`, async () => {
+      // The player lock serializes the first-filed lookup; the unique partial index is the backstop.
+      const runs = range(8, (i) => entry('clean-city', scenario, 15, `N10-${scenario}${differentNames ? i : ''}`, `n10-${scenario}`));
+      const { receipts, codes } = await race(runs, 100, 100, fileSqlV3);
+      assert.deepEqual(codes, []);
+      assert.equal(receipts.length, 8);
+      assert.equal(receipts.filter((r) => r.firstAttempt === true).length, 1);
+      assert.equal(await ccount(inKey('clean-city', scenario, 15)), 8);
+      assert.equal(await ccount(`${inKey('clean-city', scenario, 15)} and first_attempt`), 1);
+    });
+  }
+
+  check('N10c concurrent filings in both stores cannot overshoot the global player limit', async () => {
+    const runs = range(8, (i) => (i % 2 ? city : depot)(16, `N10-Cap${i}`, 'n10-capped'));
+    const { receipts, codes } = await race(runs, 5, 100, fileSqlV3);
+    assert.equal(receipts.length, 5);
+    assert.deepEqual(codes, Array(3).fill('PT429'));
+    const capped = "player_hash = 'n10-capped'";
+    assert.equal(await count(capped) + await ccount(capped), 5);
+  });
+
+  check('N10d a mixed v2 and v3 race on Depot daily yields exactly one first filing', async () => {
+    // Both versions take the same player lock (2, hashtext(player_hash)) before reading runs.
+    const runs = range(8, (i) => (i % 2 ? depot : legacy)(17, `N10-Mix${i}`, 'n10-mixed'));
+    const { receipts, codes } = await race(runs, 100, 100, (run, ...limits) => (run.world_id ? fileSqlV3 : fileSql)(run, ...limits));
+    assert.deepEqual(codes, []);
+    assert.equal(receipts.length, 8);
+    assert.equal(receipts.filter((r) => r.firstAttempt === true).length, 1);
+    assert.equal(await count(onDate(17)), 8);
+    assert.equal(await count(`${onDate(17)} and first_attempt`), 1);
+    assert.equal(await ccount(onDate(17)), 0);
+  });
+
+  check('N10e concurrent players in both stores cannot overshoot the global IP limit', async () => {
+    const runs = range(10, (i) => (i % 2 ? city : depot)(20, `N10-Net${i}`, `n10-net${i}`, { ip_hash: 'n10-ip' }));
+    const { receipts, codes } = await race(runs, 100, 3, fileSqlV3);
+    assert.equal(receipts.length, 3);
+    assert.deepEqual(codes, Array(7).fill('PT429'));
+    const bucket = "ip_hash = 'n10-ip'";
+    assert.equal(await count(bucket) + await ccount(bucket), 3);
+  });
+
+  check('N11 contest_loophole_stats groups by contest key and loophole, without Depot daily', async () => {
+    const found = (world, scenario, day, i, loopholes, extra) =>
+      entry(world, scenario, day, `N11-${i}`, `n11-${i}`, { loopholes, ...extra });
+    await cseed([
+      found('clean-city', 'daily', 18, 0, ['a', 'b']), found('clean-city', 'daily', 18, 1, ['a']),
+      found('clean-city', 'daily', 18, 2, []), found('clean-city', 'daily', 18, 3, ['a'], { sim_version: 3 }),
+      found('clean-city', 'sprint', 18, 4, ['b']), found('other-city', 'daily', 18, 5, ['a']),
+      found('clean-city', 'daily', 19, 6, ['a']),
+    ]);
+    await seed([legacy(18, 'N11-7', 'n11-7', { loopholes: ['a', 'depot-seeded'] })]);
+    await file3(depot(18, 'N11-8', 'n11-8', { loopholes: ['depot-filed'] }));
+    await file3(city(18, 'N11-9', 'n11-9', { loopholes: ['b', 'c'] }));
+    const stats = await scalar(service + `select world_id, scenario, shift_date, sim_version, loophole, runs
+      from public.contest_loophole_stats where shift_date in (${quote(cdate(18))}, ${quote(cdate(19))}) order by 1, 2, 3, 4, 5;`);
+    assert.deepEqual(stats.split('\n'), [
+      'clean-city|daily|2031-02-18|2|a|2', 'clean-city|daily|2031-02-18|2|b|2', 'clean-city|daily|2031-02-18|2|c|1',
+      'clean-city|daily|2031-02-18|3|a|1', 'clean-city|daily|2031-02-19|2|a|1',
+      'clean-city|sprint|2031-02-18|2|b|1', 'other-city|daily|2031-02-18|2|a|1',
+    ]);
+    assert.equal(await scalar(service + `select count(*) from public.contest_loophole_stats
+      where (world_id = 'depot' and scenario = 'daily') or loophole like 'depot-%';`), '0');
+    // Depot daily discoveries stay in the legacy view, which never shows a contest row.
+    assert.equal(await scalar(service + `select string_agg(loophole || '=' || runs, ',' order by loophole)
+      from public.loophole_stats where ${onDate(18)};`), 'a=1,depot-filed=1,depot-seeded=1');
+    for (const role of ['anon', 'authenticated']) {
+      await denied(query(`set role ${role};\nselect * from public.contest_loophole_stats;`), '42501');
+    }
   });
 }

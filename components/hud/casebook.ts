@@ -1,33 +1,31 @@
 import { LOOPHOLES, type LoopholeId } from "../../lib/sim/types";
+import { DEPOT } from "../../lib/worlds/catalog";
+import { readWorldCasebook, recordWorldCases, type CaseStorage, type WorldCasebookSpec } from "../../lib/worlds/casebook";
 
-const KEY = "gd.casebook";
 type Casebook = Partial<Record<LoopholeId, string>>;
-export function readCasebook(): Casebook {
-  if (typeof window === "undefined") return {};
+// Depot case ids are camelCase loophole ids, so the case-id format accepts uppercase after the first letter.
+// New discoveries go to gd.casebook.depot; pre-M3 data in gd.casebook is read through and never written.
+const DEPOT_SPEC: WorldCasebookSpec = { worldId: DEPOT.id, caseIds: LOOPHOLES.map(l => l.id), legacyKey: "gd.casebook" };
+
+function depotStorage(): CaseStorage | null {
+  if (typeof window === "undefined") return null;
   try {
-    const raw: unknown = JSON.parse(window.localStorage.getItem(KEY) ?? "{}");
-    if (!raw || typeof raw !== "object") return {};
-    const book: Casebook = {};
-    for (const { id } of LOOPHOLES) {
-      const date = (raw as Record<string, unknown>)[id];
-      if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) book[id] = date;
-    }
-    return book;
+    return window.localStorage;
   } catch {
     // Corrupt data, private browsing or blocked storage: the current shift still plays.
-    return {};
+    return null;
   }
 }
 
+export function readCasebook(): Casebook {
+  const stored = readWorldCasebook(depotStorage(), DEPOT_SPEC);
+  const book: Casebook = {};
+  for (const { id } of LOOPHOLES) if (stored[id] !== undefined) book[id] = stored[id];
+  return book;
+}
+
 export function recordCases(ids: LoopholeId[], date: string) {
-  const book = readCasebook();
-  const newIds = ids.filter(id => !book[id]);
-  if (!newIds.length) return;
-  for (const id of newIds) book[id] = date;
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(book));
-  } catch {
-    // Some browsers permit reads but reject writes (e.g. a full storage quota).
-    // The current shift's discoveries remain available from SimState.
-  }
+  // Some browsers permit reads but reject writes (e.g. a full storage quota).
+  // The current shift's discoveries remain available from SimState.
+  recordWorldCases(depotStorage(), DEPOT_SPEC, ids, date);
 }

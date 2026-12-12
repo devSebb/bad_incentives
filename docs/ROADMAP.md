@@ -7,7 +7,7 @@ Milestones are ordered, not dated. A milestone is done when its acceptance gates
 | M0 | Documentation baseline | Complete, reviewed 2026-12-11 |
 | M1 | Leaderboard safety and reliability | Local implementation reviewed; hosted setup and post-deploy checks pending |
 | M2 | Depot v3: conditions, forecast, appeals | Verified locally (`SIM_VERSION` 3); not released |
-| M3 | World selector and routes | Proposed; next, not started |
+| M3 | World selector and routes | Built, not released. Only the Depot is released, at `/`. Verification status in M3 |
 | M4 | Clean City | Proposed |
 | M5 | Progression | Proposed |
 | M6 | Accounts | Proposed |
@@ -29,7 +29,7 @@ Gates: these docs, [BASELINE](BASELINE.md), [ARCHITECTURE](ARCHITECTURE.md) and 
 
 ## M1: Leaderboard safety and reliability (local implementation reviewed)
 
-**Release prerequisites.** The v2 filing path calls `run_gate_v2` and `file_run_v2`, which exist only in the pending migration `20261212000000_ip_rate_limit.sql`. The IP limit is not shipped on `main`. Provision a strong, random `RATE_LIMIT_SECRET` in Production only. Confirm Vercel provides the production markers and trusted client IP. Preview has a service-role configuration entry; its database is not verified as separate. Isolate or remove privileged Preview access before running untrusted branch code. An application guard cannot constrain a branch that changes the guard itself.
+**Release prerequisites.** The M1 filing path, as reviewed, calls `run_gate_v2` and `file_run_v2`, which exist only in the pending migration `20261212000000_ip_rate_limit.sql`. The IP limit is not shipped on `main`. Superseded by M3: the current code calls `run_gate_v3` and `file_run_v3` (`20261212040211_contest_boards.sql`), not the v2 RPCs. The v2 functions remain defined in `20261212000000_ip_rate_limit.sql`. See M3 for the prerequisites that now apply. Provision a strong, random `RATE_LIMIT_SECRET` in Production only. Confirm Vercel provides the production markers and trusted client IP. Preview has a service-role configuration entry; its database is not verified as separate. Isolate or remove privileged Preview access before running untrusted branch code. An application guard cannot constrain a branch that changes the guard itself.
 
 Required, in this order:
 
@@ -89,7 +89,22 @@ M1's release prerequisites still apply. M2 adds no migration, and it does not cl
 
 Non-goals: no new worlds.
 
-## M3: World selector and routes
+## M3: World selector and routes (built, not released)
+
+**Status.** Built on `dev`; not deployed. `RELEASED_WORLDS` contains only the Depot (`lib/worlds/catalog.ts`). No `/clean-city` route exists.
+
+What is built:
+
+- **Catalog.** `lib/worlds/catalog.ts` holds one typed definition per world (id, slug, scenario, `simVersion`, labels). `contestFor` freezes a flat `{ world, date, scenario, simVersion }` contest. `contestKey` and `boardUrl` derive from that same object.
+- **Selection by route.** `components/HomeClient.tsx` supplies `DepotExperience` to `components/worlds/WorldRoot.tsx` for `/`. The Depot owns its landing, `GameStage` and HUD. The landing renders immediately; the 3D scene loads lazily. The selector shows a label until a second route ships.
+- **Server adapters.** `lib/worlds/server.ts` maps each released world to one adapter (`parseMemos`, `seedFor`, `replay`). The registry is statically imported. A request runs only the selected world's adapter. The Depot adapter (`lib/worlds/depot/server.ts`) keeps `dailySeed(date)` and stores in `runs` (`storage: "depot-legacy"`). Any other contest uses `storage: "contest"`.
+- **Route.** `app/api/runs/route.ts` exports `GET` and `POST` and passes `RELEASED_SERVER_REGISTRY` to `app/api/runs/handler.ts`, which holds the logic. `POST` requires `simVersion` as a number equal to the world's version. `GET` accepts `simVersion` optionally, and if present it must equal the world's version. `world` and `scenario` are optional on both. `world` defaults to the Depot. A given `scenario` must match the world's scenario.
+- **Identity and limits.** A nickname is one identity across worlds. The same player hash may reuse its tag in any world. Other players are refused (409) in every world. Player, anonymous and IP limits count `runs` and `contest_runs` together, across worlds (`run_gate_v3`, `file_run_v3`).
+- **Board identity.** `lib/worlds/board.ts` (`parseBoard`) accepts a response only when its `world`, `date`, `scenario` and `simVersion` equal the requested contest. `createBoardLoader` aborts the previous request, and `visibleBoard` hides any snapshot whose key differs from the current contest.
+- **Casebook.** `lib/worlds/casebook.ts` writes new Depot discoveries to `gd.casebook.depot`. Pre-M3 `gd.casebook` data is read through and never written (`components/hud/casebook.ts`).
+- **Storage.** Migration `20261212040211_contest_boards.sql` adds `public.contest_runs`, `contest_loophole_stats` and `run_gate_v3`, `file_run_v3`, `contest_board_rows`. Depot daily stays in `runs`. See [ARCHITECTURE](ARCHITECTURE.md#api-and-storage).
+
+**Release prerequisites (in addition to M1's).** `20261212040211_contest_boards.sql` is additive and depends on `20261212000000_ip_rate_limit.sql`, which adds `runs.ip_hash`. `run_gate_v3` reads that column, so both migrations must be applied, in order, before the filing path can run. The repo has seven migrations. The M1 readiness check (2026-12-11) found history through `20261211013907`; that check was not repeated for M3. Applying either migration needs separate approval.
 
 Gates:
 
@@ -100,11 +115,35 @@ Gates:
 
 Verify with a second test fixture, including rapid switching and stale board responses. The first public switch to `/clean-city` comes in M4.
 
+**Verification status.** Built; not released.
+
+- Recorded: SQL suite `supabase/tests/integration/run.mjs`, checks N1–N11 including concurrency (N10a–e): 98/98 passed on PostgreSQL 17.12, local run by the lead.
+- `pnpm test`: 798/798 in 37 files. Lint, TypeScript and production build passed. The exhaustive incident replay test exceeded 5 seconds twice; its timeout is now 30 seconds with unchanged assertions. Independent review approved the fixes; security review found no blockers.
+- Chromium: the mounted two-world fixture passed with four requests and four matched mount/unmount pairs. Late loaders and responses did not replace the selected rules or scores. On the local production build, a mocked UTC date switch A → B → A kept the newest board. The Depot title and instructions remained visible with scripts disabled at 320, 390, 768 and 1280 px. With scripts enabled, the board loaded and the forecast opened at 09:00.
+- The existing development server on 3123 timed out and held the dev lock. Local checks used `pnpm start` on 3199: `/` and board GETs succeeded, `/clean-city` returned 404 and its board request returned 400. No shared database writes, hosted checks or deployments.
+
 Non-goals: no content for a second world.
 
 ## M4: Clean City
 
 Prototype [Clean City](WORLDS.md#clean-city) with two wards, two sweepers, one cup and one bin. Players should spot the handoff and change its incentive without orders. Ship only when the complete landing, compact phone view, simulation and independent rankings work without changing Depot results.
+
+Not started. Clean City is not in the released catalog and has no route. Before any non-Depot filing is enabled, complete the rollout sequence and checklist below:
+
+Rollout order, each step with approval for any hosted change:
+
+1. Apply the additive migrations (`20261212000000_ip_rate_limit.sql`, then `20261212040211_contest_boards.sql`).
+2. Deploy code that calls the v3 RPCs.
+3. In a separate lockdown, remove `service_role` execute from the legacy writers `run_gate`, `file_run`, `run_gate_v2` and `file_run_v2`. Drop them only in a later step, after no deployed revision calls them. `board_rows`, `loophole_stats` and the Depot read path stay.
+4. Only then enable non-Depot filing.
+
+Checklist:
+
+- [ ] **Retire every legacy writer path** (step 3). Each of these writes and checks only `runs`, and is granted to `service_role`. The SQL suite's N7 checks currently assert that the legacy RPCs still work. Update them to assert the lockdown.
+- [ ] **Keep global identity and limits.** Names are one identity across worlds (N6), and player and IP limits count both stores (N10c, N10e). Add Clean City fixtures to these checks; do not change their scope.
+- [ ] **Confirm service-role grants.** `contest_runs` and `contest_loophole_stats` grant only to `service_role`. Check effective privileges on the target database, not only in the disposable suite.
+- [ ] **Add a per-world `SIM_VERSION` and board fixture.** Clean City's rules get their own version. Old and new readers are tested together, and a Clean City row never appears on the Depot board or the reverse.
+- [ ] **Run the SQL suite and the API tests** (`app/api/runs/handler.test.ts`) against the Clean City fixture, then the integrated checks in ENGINEERING_STANDARDS §2–3 on the merged branch.
 
 ## M5: Progression and Robot Garage
 

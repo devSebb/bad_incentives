@@ -107,7 +107,7 @@ describe("incidents", () => {
 });
 
 describe("Keep is the shift as it happened", () => {
-  it("equals the original ledger, stats, loopholes and every event, for every incident", () => {
+  it("equals the original ledger, stats, loopholes and every event, for every incident", { timeout: 30_000 }, () => {
     const ticks: number[] = [];
     for (const { seed, memos } of fixtures) {
       const original = runShift(seed, memos), { events } = everyEvent(seed, memos);

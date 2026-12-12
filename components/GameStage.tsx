@@ -17,9 +17,11 @@ import styles from "@/components/hud/hud.module.css";
 import { getPlayerId, type Filing } from "@/components/hud/player";
 import Depot from "@/components/landing/Depot";
 import Legend from "@/components/world/Legend";
+import { submitFiling } from "@/components/worlds/depot/filing";
 import { createStepClock, shouldRunClock } from "@/components/stepClock";
 import { createSim, dailySeed, issueMemo, step } from "@/lib/sim";
-import { SIM_VERSION, TICKS_PER_SECOND, type Incentives, type SimState } from "@/lib/sim/types";
+import { TICKS_PER_SECOND, type Incentives, type SimState } from "@/lib/sim/types";
+import { DEPOT, contestFor, type Contest } from "@/lib/worlds/catalog";
 
 const World = dynamic(() => import("@/components/world/World"), { ssr: false });
 
@@ -124,9 +126,15 @@ export default function GameStage({ renderLanding }: GameStageProps) {
     return () => cancelAnimationFrame(raf);
   }, [loopOn]);
 
+  const contestRef = useRef<Contest | null>(null);
+  const shiftRef = useRef(0);
+
   const startShift = useCallback(() => {
     const d = todayUTC();
+    const contest = contestFor(DEPOT, d);
     const shift = openShift(d);
+    shiftRef.current += 1;
+    contestRef.current = contest;
     setRunDate(d);
     simRef.current = shift.sim;
     setDayForecast(shift.forecast);
@@ -156,25 +164,16 @@ export default function GameStage({ renderLanding }: GameStageProps) {
 
   const onSubmit = useCallback(
     async (nickname: string): Promise<Filing> => {
-      const s = simRef.current;
-      if (s.phase !== "ended") return { error: "Finish the shift first." };
-      try {
-        const res = await fetch("/api/runs", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ nickname, date: runDate, memos: s.memos, player: getPlayerId(), simVersion: SIM_VERSION }),
-        });
-        const data = (await res.json()) as Filing;
-        if (!res.ok) return { error: data.error ?? "Could not file your shift." };
-        return data;
-      } catch {
-        return { error: "Network error. Try again." };
-      }
+      const s = simRef.current, contest = contestRef.current, shift = shiftRef.current;
+      if (s.phase !== "ended" || !contest) return { error: "Finish the shift first." };
+      return submitFiling(contest, nickname, s.memos, getPlayerId(), () => shiftRef.current === shift);
     },
-    [runDate],
+    [],
   );
 
   const exitGame = useCallback(() => {
+    shiftRef.current += 1;
+    contestRef.current = null;
     simRef.current = createSim(dailySeed(todayUTC()), "attract");
     setPaused(false);
     setAtOpening(false);

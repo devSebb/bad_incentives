@@ -13,7 +13,7 @@ export function isFirstAttempt(playerHash: string | null, hasEarlierRun: boolean
   return playerHash !== null && !hasEarlierRun;
 }
 
-/** Reference rule; file_run_v2 aggregates this in SQL to avoid an unbounded fetch. */
+/** Reference rule; file_run_v3 aggregates this in SQL to avoid an unbounded fetch. */
 export function dedupedRank(nickname: string, profit: number, runs: readonly { nickname: string; profit: number }[]) {
   const own = nickname.toLowerCase();
   const higher = new Set(runs.filter(r => r.profit > profit).map(r => r.nickname.toLowerCase()));

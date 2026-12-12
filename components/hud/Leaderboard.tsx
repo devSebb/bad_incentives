@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { LEVERS, LOOPHOLES, MAX_NOTCH, type Memo } from "../../lib/sim/types";
+import { useState } from "react";
+import { LEVERS, LOOPHOLES, MAX_NOTCH, SHIFT_TICKS, type Incentives, type Memo } from "../../lib/sim/types";
+import { DEPOT } from "../../lib/worlds/catalog";
+import { useWorldBoard } from "../worlds-board/useWorldBoard";
 import { cash, number } from "./model";
 import { Histogram, type Distribution } from "./Histogram";
 import insights from "./insights.module.css";
@@ -19,7 +21,7 @@ type Row = {
 };
 type BoardData = {
   date: string;
-  seed: number;
+  seed?: number;
   top: Row[];
   firstTry?: Row[];
   histogram?: Distribution;
@@ -100,33 +102,56 @@ export function LeaderboardView({ state, compact, highlightId, youName, youProfi
   </section>;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const isIntegerIn = (value: unknown, min: number, max: number): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+const isNotch = (value: unknown): value is number => isIntegerIn(value, 0, MAX_NOTCH);
+
+/** Builds all six levers from scratch, so unknown keys are dropped. */
+function parseIncentives(value: unknown): Incentives | undefined {
+  if (!isRecord(value)) return undefined;
+  const { perDelivery, speedBonus, distancePay, damageFine, energyFine, lostFine } = value;
+  if (!isNotch(perDelivery) || !isNotch(speedBonus) || !isNotch(distancePay)
+    || !isNotch(damageFine) || !isNotch(energyFine) || !isNotch(lostFine)) return undefined;
+  return { perDelivery, speedBonus, distancePay, damageFine, energyFine, lostFine };
+}
+
+function parseMemo(value: unknown): Memo | undefined {
+  if (!isRecord(value)) return undefined;
+  const { tick } = value;
+  const incentives = parseIncentives(value.incentives);
+  if (!isIntegerIn(tick, 0, SHIFT_TICKS - 1) || !incentives) return undefined;
+  return { tick, incentives };
+}
+
+/** One bad memo rejects the whole list. */
+function parseMemos(value: unknown): Memo[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const memos: Memo[] = [];
+  for (const item of value) {
+    const memo = parseMemo(item);
+    if (!memo) return undefined;
+    memos.push(memo);
+  }
+  return memos;
+}
+
+/** Accepts a Depot board row only if every field has the expected type. */
+export function parseDepotRow(value: unknown): Row | undefined {
+  if (!isRecord(value)) return undefined;
+  const { id, nickname, profit, robot_credits, loopholes, memos, created_at } = value;
+  if (typeof id !== "string" || typeof nickname !== "string" || typeof created_at !== "string") return undefined;
+  if (!isFiniteNumber(profit) || !isFiniteNumber(robot_credits)) return undefined;
+  if (!Array.isArray(loopholes) || !loopholes.every(l => typeof l === "string")) return undefined;
+  const parsedMemos = memos === undefined ? undefined : parseMemos(memos);
+  if (memos !== undefined && !parsedMemos) return undefined;
+  return { id, nickname, profit, robot_credits, loopholes, ...(parsedMemos ? { memos: parsedMemos } : {}), created_at };
+}
+
 export default function Leaderboard({ compact = false, date, ...highlight }: Props) {
-  const [state, setState] = useState<BoardState>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-  const retry = () => {
-    setState({ status: "loading" });
-    setAttempt(n => n + 1);
-  };
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      try {
-        // The shared board is CDN-cached. A newly filed shift needs a fresh copy.
-        const query = new URLSearchParams();
-        if (date) query.set("date", date);
-        if (compact) query.set("fresh", String(Date.now()));
-        const url = query.size ? `/api/runs?${query}` : "/api/runs";
-        const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
-        if (!response.ok) throw new Error(`Board unavailable (${response.status})`);
-        const data: BoardData = await response.json();
-        if (!Array.isArray(data.top) || !Array.isArray(data.shame) || !Array.isArray(data.loopholes) || !Number.isFinite(data.totalRuns)) throw new Error("Invalid board response");
-        if (!controller.signal.aborted) setState({ status: "ready", data });
-      } catch {
-        if (!controller.signal.aborted) setState({ status: "error" });
-      }
-    }
-    void load();
-    return () => controller.abort();
-  }, [compact, date, attempt]);
-  return <LeaderboardView state={state} {...highlight} compact={compact} onRetry={retry} />;
+  // The shared board is CDN-cached. A newly filed shift needs a fresh copy.
+  const { state, retry } = useWorldBoard(DEPOT, { date: date || undefined, parseRow: parseDepotRow, cacheBust: compact });
+  const view: BoardState = state.status === "ready" ? { status: "ready", data: state.board } : state;
+  return <LeaderboardView state={view} {...highlight} compact={compact} onRetry={retry} />;
 }

@@ -8,8 +8,10 @@ conditions, shown as a forecast before the shift. Set six incentives before
 with what the company made. One shift takes about three minutes at 2×. Sound is
 optional and off until you turn it on.
 
-**The Depot is the only playable world today.** [Clean City](docs/WORLDS.md#clean-city)
-is the first planned expansion, not a route you can visit yet.
+**The Depot is the only playable world today, at `/`.** [Clean City](docs/WORLDS.md#clean-city)
+is the first planned expansion, not a route you can visit yet. The codebase has a
+world catalog (`lib/worlds/catalog.ts`) and a selector that lists released worlds only, which
+is the Depot. Multi-world support is built but not released; see [ROADMAP](docs/ROADMAP.md) M3.
 
 ## Run locally
 

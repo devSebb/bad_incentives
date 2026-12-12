@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { DEFAULT_INCENTIVES } from "../../lib/sim/types";
-import { LeaderboardView, rankingLabel } from "./Leaderboard";
+import { describe, expect, it, vi } from "vitest";
+import { DEFAULT_INCENTIVES, LEVERS, MAX_NOTCH, SHIFT_TICKS } from "../../lib/sim/types";
+import Leaderboard, { LeaderboardView, parseDepotRow, rankingLabel } from "./Leaderboard";
 
 const empty = { date: "2026-12-11", seed: 7, totalRuns: 0, top: [], shame: [], loopholes: [] };
 const finalMemos = [{ tick: 0, incentives: DEFAULT_INCENTIVES }, { tick: 40, incentives: { ...DEFAULT_INCENTIVES, energyFine: 4 } }];
@@ -67,5 +67,83 @@ describe("daily board", () => {
     } }} />);
     expect(html).toContain("<p>Sample: 3 of 1,200 filed shifts</p>");
     expect(html).toContain("33%");
+  });
+});
+
+describe("Depot board loading", () => {
+  it("renders loading on the server for floating and frozen boards, without fetching", () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const loading = renderToStaticMarkup(<LeaderboardView state={{ status: "loading" }} />);
+      expect(renderToStaticMarkup(<Leaderboard />)).toBe(loading);
+      expect(renderToStaticMarkup(<Leaderboard compact date="2026-12-11" />)).toBe(renderToStaticMarkup(<LeaderboardView state={{ status: "loading" }} compact />));
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("accepts only well-typed Depot rows", () => {
+    const row = { ...bare("a"), loopholes: ["canal"], memos: finalMemos };
+    expect(parseDepotRow(row)).toEqual(row);
+    expect(parseDepotRow(bare("b"))).toEqual(bare("b"));
+    for (const bad of [
+      null, [], "row", { ...row, id: 1 }, { ...row, nickname: undefined }, { ...row, profit: "100" }, { ...row, profit: NaN },
+      { ...row, robot_credits: Infinity }, { ...row, loopholes: "canal" }, { ...row, loopholes: [1] }, { ...row, created_at: 0 },
+      { ...row, memos: {} }, { ...row, memos: [null] }, { id: "c", nickname: "Ward", tidiness: 1, robot_credits: 0, loopholes: [], created_at: "" },
+    ]) expect(parseDepotRow(bad)).toBeUndefined();
+  });
+});
+
+describe("Depot memo validation", () => {
+  const row = { ...bare("m"), memos: finalMemos };
+  const withMemo = (memo: unknown) => ({ ...row, memos: [memo] });
+  const withLever = (value: unknown) => withMemo({ tick: 0, incentives: { ...DEFAULT_INCENTIVES, speedBonus: value } });
+
+  it("preserves valid memos, including the first and last tick and an empty list", () => {
+    expect(parseDepotRow(row)).toEqual(row);
+    const edges = { ...row, memos: [{ tick: 0, incentives: DEFAULT_INCENTIVES }, { tick: SHIFT_TICKS - 1, incentives: DEFAULT_INCENTIVES }] };
+    expect(parseDepotRow(edges)).toEqual(edges);
+    expect(parseDepotRow({ ...row, memos: [] })).toEqual({ ...row, memos: [] });
+  });
+
+  it("rejects incentives that are empty or missing any lever", () => {
+    expect(parseDepotRow(withMemo({ tick: 0, incentives: {} }))).toBeUndefined();
+    expect(LEVERS).toHaveLength(6);
+    for (const { id } of LEVERS) {
+      const incentives = Object.fromEntries(Object.entries(DEFAULT_INCENTIVES).filter(([key]) => key !== id));
+      expect(parseDepotRow(withMemo({ tick: 0, incentives })), id).toBeUndefined();
+    }
+  });
+
+  it("rejects a tick that is not an integer in [0, SHIFT_TICKS)", () => {
+    for (const tick of [-1, 1.5, NaN, Infinity, SHIFT_TICKS, "40", null]) {
+      expect(parseDepotRow(withMemo({ tick, incentives: DEFAULT_INCENTIVES })), String(tick)).toBeUndefined();
+    }
+    expect(parseDepotRow(withMemo({ incentives: DEFAULT_INCENTIVES }))).toBeUndefined();
+  });
+
+  it("rejects lever values that are not integer notches and keeps 0 and MAX_NOTCH", () => {
+    for (const value of [-1, MAX_NOTCH + 1, 2.5, NaN, "3", null, undefined]) {
+      expect(parseDepotRow(withLever(value)), String(value)).toBeUndefined();
+    }
+    for (const value of [0, MAX_NOTCH]) expect(parseDepotRow(withLever(value))).toEqual(withLever(value));
+  });
+
+  it("rejects malformed memo entries", () => {
+    for (const memo of [null, 7, "memo", { tick: 0 }, { tick: 0, incentives: [] }, { tick: 0, incentives: null }]) {
+      expect(parseDepotRow(withMemo(memo)), JSON.stringify(memo)).toBeUndefined();
+    }
+  });
+
+  it("rejects the whole row when one memo in the list is bad", () => {
+    expect(parseDepotRow({ ...row, memos: [finalMemos[0], { tick: 40, incentives: {} }] })).toBeUndefined();
+  });
+
+  it("drops unknown keys inside incentives", () => {
+    const parsed = parseDepotRow(withMemo({ tick: 0, incentives: { ...DEFAULT_INCENTIVES, bribe: 5 } }));
+    expect(parsed?.memos).toEqual([{ tick: 0, incentives: DEFAULT_INCENTIVES }]);
+    expect(Object.keys(parsed?.memos?.[0].incentives ?? {}).sort()).toEqual(LEVERS.map(l => l.id).sort());
   });
 });

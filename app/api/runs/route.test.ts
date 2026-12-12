@@ -50,7 +50,8 @@ function board() {
 const boardBody = (boardDate: string, policiesHidden: boolean) => {
   const row = policiesHidden ? publicRow : { ...publicRow, memos: twoMemos.slice(-1) };
   return {
-    date: boardDate, seed: 123, policiesHidden, top: [row], shame: [row], firstTry: [row], totalRuns: 1, loopholes: [],
+    world: "depot", date: boardDate, scenario: "daily", simVersion: SIM_VERSION,
+    seed: 123, policiesHidden, top: [row], shame: [row], firstTry: [row], totalRuns: 1, loopholes: [],
     histogram: { bins: [{ from: -7, to: -7, count: 1 }], median: -7 },
   };
 };
@@ -339,9 +340,10 @@ it.each([undefined, player])("saves only hashed identifiers, verified score and 
   expect(dbWrite).toHaveBeenCalledTimes(1);
   expect(dbRead).not.toHaveBeenCalled();
   expect(rpc).toHaveBeenCalledTimes(2);
-  expect(rpc).toHaveBeenNthCalledWith(1, "run_gate_v2", { p_name: "A_B", p_hash: hash, p_ip_hash: ipHash });
-  expect(rpc).toHaveBeenNthCalledWith(2, "file_run_v2", {
+  expect(rpc).toHaveBeenNthCalledWith(1, "run_gate_v3", { p_name: "A_B", p_hash: hash, p_ip_hash: ipHash });
+  expect(rpc).toHaveBeenNthCalledWith(2, "file_run_v3", {
     p_limit: 10, p_ip_limit: 40, p_run: {
+      world_id: "depot", scenario: "daily",
       shift_date: date, seed: 123, nickname: "A_B", memos: submission.memos, profit: 51.13,
       sim_version: SIM_VERSION, player_hash: hash, ip_hash: ipHash, robot_credits: 2, ledger: { profit: 51.127 },
       stats: { robotCredits: 2 }, loopholes: [],
@@ -349,6 +351,7 @@ it.each([undefined, player])("saves only hashed identifiers, verified score and 
   });
   expect("simVersion" in rpc.mock.calls[1][1].p_run).toBe(false);
   expect(await response.json()).toEqual({
+    world: "depot", date, scenario: "daily", simVersion: SIM_VERSION,
     rank: 3, percentile: 33, totalRuns: 6, firstAttempt: !!identity, profit: 51.13, robotCredits: 2, loopholes: [],
   });
 });
@@ -379,9 +382,9 @@ it.each([
   const response = await post(submission, { "x-vercel-forwarded-for": forwarded, "x-forwarded-for": "192.0.2.9" });
   expect(response.status).toBe(200);
   expect(rpc).toHaveBeenCalledTimes(2);
-  expect(rpc.mock.calls[0][0]).toBe("run_gate_v2");
+  expect(rpc.mock.calls[0][0]).toBe("run_gate_v3");
   expect(rpc.mock.calls[0][1].p_ip_hash).toBe(hmac(bucket));
-  expect(rpc.mock.calls[1][0]).toBe("file_run_v2");
+  expect(rpc.mock.calls[1][0]).toBe("file_run_v3");
   expect(rpc.mock.calls[1][1].p_run.ip_hash).toBe(hmac(bucket));
   expect(hmac("2001:db8:1:3::/64")).not.toBe(hmac("2001:db8:1:2::/64"));
   expect(hmac("2001:db8:1:2::/64")).not.toBe(hmac("203.0.113.7"));

@@ -1,18 +1,12 @@
 "use client";
 
-import GameStage from "@/components/GameStage";
-import Hero from "@/components/landing/Hero";
-import Sections from "@/components/landing/Sections";
+import { DEPOT } from "../lib/worlds/catalog";
+import WorldRoot from "./worlds/WorldRoot";
+import DepotExperience from "./worlds/depot/DepotExperience";
+import type { WorldExperiences } from "./worlds/registry";
 
-export default function HomeClient() {
-  return (
-    <GameStage
-      renderLanding={({ stage, onBegin }) => (
-        <main>
-          <Hero stage={stage} onBegin={onBegin} />
-          <Sections onBegin={onBegin} />
-        </main>
-      )}
-    />
-  );
+export const HOME_EXPERIENCES: WorldExperiences = { [DEPOT.id]: DepotExperience };
+
+export default function HomeClient({ worldId = DEPOT.id }: { worldId?: string }) {
+  return <WorldRoot worldId={worldId} experiences={HOME_EXPERIENCES} />;
 }

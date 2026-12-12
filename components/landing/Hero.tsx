@@ -19,11 +19,12 @@ export function BeginButton({ onClick }: { onClick?: () => void }) {
   return <button type="button" className="bi-begin" onClick={onClick}>Begin shift <span aria-hidden="true">→</span></button>;
 }
 
-export function Hero({ onBegin, stage }: { onBegin?: () => void; stage?: ReactNode }) {
+export function Hero({ onBegin, stage, worldSelector }: { onBegin?: () => void; stage?: ReactNode; worldSelector?: ReactNode }) {
   return <section className="bi-hero" id="top" aria-labelledby="bi-title" data-fallback={stage == null}>
     <div className="bi-stage">{stage ?? <Depot />}</div>
     <header className="bi-mast">
       <div className="bi-brand"><FleetMark /><span>Goal Diggers</span></div>
+      {worldSelector}
       <div className="bi-mast-status bi-mono"><i /> Fleet online</div>
     </header>
     <div className="bi-hero-overlay"><div className="bi-hero-copy">

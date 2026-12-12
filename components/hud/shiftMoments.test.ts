@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSim } from "../../lib/sim";
+import { LOOPHOLES } from "../../lib/sim/types";
 import { readCasebook, recordCases } from "./casebook";
 import { shareReceipt, snapshot } from "./model";
 
@@ -34,8 +35,8 @@ describe("local casebook", () => {
   it("keeps the first date while adding new cases in a later shift", () => {
     let raw: string | null = null;
     vi.stubGlobal("window", { localStorage: {
-      getItem: (key: string) => key === "gd.casebook" ? raw : null,
-      setItem: (key: string, value: string) => { expect(key).toBe("gd.casebook"); raw = value; },
+      getItem: (key: string) => key === "gd.casebook.depot" ? raw : null,
+      setItem: (key: string, value: string) => { expect(key).toBe("gd.casebook.depot"); raw = value; },
     } });
     recordCases(["canal"], "2026-12-10");
     recordCases(["canal", "shortcut"], "2026-12-11");
@@ -45,6 +46,23 @@ describe("local casebook", () => {
     vi.stubGlobal("window", { localStorage: { getItem: () => "{", setItem: () => { throw Error("blocked"); } } });
     expect(readCasebook()).toEqual({});
     expect(() => recordCases(["canal"], "2026-12-10")).not.toThrow();
+  });
+  it("reads pre-M3 cases through without rewriting them", () => {
+    const store: Record<string, string> = { "gd.casebook": '{"canal":"2026-12-01"}' };
+    vi.stubGlobal("window", { localStorage: {
+      getItem: (key: string) => store[key] ?? null,
+      setItem: (key: string, value: string) => { store[key] = value; },
+    } });
+    recordCases(["canal", "shortcut"], "2026-12-11");
+    expect(store["gd.casebook"]).toBe('{"canal":"2026-12-01"}');
+    expect(readCasebook()).toEqual({ canal: "2026-12-01", shortcut: "2026-12-11" });
+  });
+  it("accepts every Depot loophole id as a case id", () => {
+    let raw: string | null = null;
+    vi.stubGlobal("window", { localStorage: { getItem: () => raw, setItem: (_: string, value: string) => { raw = value; } } });
+    const ids = LOOPHOLES.map(l => l.id);
+    recordCases(ids, "2026-12-11");
+    expect(readCasebook()).toEqual(Object.fromEntries(ids.map(id => [id, "2026-12-11"])));
   });
 });
 
