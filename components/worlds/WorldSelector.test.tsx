@@ -1,7 +1,70 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { DEPOT, RELEASED_WORLDS, type WorldDefinition } from "../../lib/worlds/catalog";
-import WorldSelector from "./WorldSelector";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CLEAN_CITY, DEPOT, RELEASED_WORLDS, type WorldDefinition } from "../../lib/worlds/catalog";
+import { trackShiftWrite } from "../garage/integration/pending";
+import WorldSelector, { switchWorld } from "./WorldSelector";
+
+describe("world switch while a shift saves", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function setup() {
+    const location = { href: "https://example.test/", assign: vi.fn() };
+    vi.stubGlobal("window", { location });
+    const intent = { current: 0 }, waiting = vi.fn();
+    const link = { target: "", href: `${location.href}clean-city`, pathname: "/clean-city", isConnected: true, hasAttribute: () => false };
+    const click = { currentTarget: link, button: 0, preventDefault: vi.fn() };
+    const follow = (override = {}) => switchWorld({ ...click, ...override } as unknown as Parameters<typeof switchWorld>[0], intent, waiting);
+    return { location, intent, waiting, link, click, follow };
+  }
+
+  it("uses native navigation when idle and leaves modified, new-tab and cancelled clicks alone even during saves", async () => {
+    const { location, click, follow, waiting, link } = setup();
+    await follow();
+    const lock = Promise.withResolvers<void>();
+    const saving = trackShiftWrite(lock.promise);
+    const otherClicks = [
+      { defaultPrevented: true }, { button: 1 }, { button: 2 }, { metaKey: true }, { ctrlKey: true },
+      { altKey: true }, { shiftKey: true }, { currentTarget: { ...link, target: "_blank" } },
+      { currentTarget: { ...link, hasAttribute: () => true } },
+    ].map(follow);
+    lock.resolve();
+    await Promise.all([saving, ...otherClicks]);
+    expect(click.preventDefault).not.toHaveBeenCalled();
+    expect(waiting).not.toHaveBeenCalled();
+    expect(location.assign).not.toHaveBeenCalled();
+  });
+
+  it.each(["detached", "route changed", "cancelled", "link changed"])("drops a stale destination: %s", async reason => {
+    const { location, click, follow, waiting, link, intent } = setup();
+    const lock = Promise.withResolvers<void>();
+    const saving = trackShiftWrite(lock.promise);
+    const leaving = follow();
+    expect(click.preventDefault).toHaveBeenCalledOnce();
+    expect(waiting).toHaveBeenCalledWith("/clean-city");
+    if (reason === "detached") link.isConnected = false;
+    if (reason === "route changed") location.href += "garage";
+    if (reason === "cancelled") intent.current++;
+    if (reason === "link changed") link.href += "-other";
+    lock.resolve();
+    await Promise.all([saving, leaving]);
+    expect(location.assign).not.toHaveBeenCalled();
+  });
+
+  it("honours just the latest click and releases navigation on a failed save", async () => {
+    const { location, click, follow, link, waiting } = setup();
+    const lock = Promise.withResolvers<void>();
+    const saving = trackShiftWrite(lock.promise);
+    const first = follow();
+    const last = follow({ currentTarget: { ...link, target: "_self", pathname: "/other", href: `${location.href}other` } });
+    expect(click.preventDefault).toHaveBeenCalledTimes(2);
+    expect(location.assign).not.toHaveBeenCalled();
+    lock.reject(new Error("denied"));
+    await expect(saving).rejects.toThrow("denied");
+    await Promise.all([first, last]);
+    expect(waiting).toHaveBeenLastCalledWith("");
+    expect(location.assign).toHaveBeenCalledExactlyOnceWith("https://example.test/other");
+  });
+});
 
 const fixture = (id: string, name: string): WorldDefinition => ({
   id, slug: id, name, scenario: "daily", simVersion: 1, scoreLabel: "Score", robotMetricLabel: "Credits",
@@ -12,9 +75,25 @@ const anchors = (html: string) => html.match(/<a\b[^>]*>.*?<\/a>/g) ?? [];
 
 describe("world selector", () => {
   it("shows the only released world as a plain label, with nothing to press", () => {
-    const html = render(RELEASED_WORLDS, DEPOT.id);
+    const html = render([DEPOT], DEPOT.id);
     expect(html).toMatch(/^<span class="[^"]+">Depot<\/span>$/);
     for (const tag of ["<a", "<button", "<nav", "href", "aria-current", "role="]) expect(html).not.toContain(tag);
+  });
+
+  it("on the Depot, marks it current and links only to Clean City", () => {
+    const html = render(RELEASED_WORLDS, DEPOT.id);
+    expect(html).toMatch(/^<nav aria-label="Worlds" class="[^"]+"><ul class="[^"]+">.*<\/ul><\/nav>$/);
+    expect(html).toMatch(/<li><span aria-current="page" class="[^"]+">Depot<\/span><\/li>/);
+    expect(html.match(/aria-current/g)).toHaveLength(1);
+    expect(anchors(html)).toEqual([expect.stringMatching(/^<a href="\/clean-city" class="[^"]+">Clean City<\/a>$/)]);
+  });
+
+  it("on Clean City, marks it current and links only to the Depot at the root", () => {
+    const html = render(RELEASED_WORLDS, CLEAN_CITY.id);
+    expect(html).toMatch(/^<nav aria-label="Worlds" class="[^"]+"><ul class="[^"]+">.*<\/ul><\/nav>$/);
+    expect(html).toMatch(/<li><span aria-current="page" class="[^"]+">Clean City<\/span><\/li>/);
+    expect(html.match(/aria-current/g)).toHaveLength(1);
+    expect(anchors(html)).toEqual([expect.stringMatching(/^<a href="\/" class="[^"]+">Depot<\/a>$/)]);
   });
 
   it("renders nothing without worlds", () => {

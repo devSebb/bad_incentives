@@ -3,7 +3,7 @@ import { z } from "zod";
 import { canUseNickname, histogram, IP_SUBMISSION_LIMIT, percentile, rateLimited, SUBMISSION_LIMIT } from "../../../lib/board";
 import { dbRead, dbWrite } from "../../../lib/db";
 import { trustedIpBucket } from "../../../lib/ipBucket";
-import type { Contest } from "../../../lib/worlds/catalog";
+import { DEPOT, type Contest } from "../../../lib/worlds/catalog";
 import { resolveContest, resolveWorld, type ContestError, type ServerRegistry, type ServerStorage } from "../../../lib/worlds/server";
 import { writesEnabled } from "../../../lib/writeGuard";
 import { isCalendarDate, isOpenBoardDate, utcWindow } from "./window";
@@ -29,6 +29,8 @@ const submitSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   memos: z.unknown().optional(),
 });
+
+const MISSING_OBJECT_CODES: readonly string[] = ["PGRST202", "PGRST205", "42883", "42P01"];
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
@@ -74,6 +76,9 @@ export async function handlePost(request: Request, registry: ServerRegistry) {
   const { nickname, date, player, world, scenario, simVersion } = parsed.data;
   const selected = resolveWorld(registry, { world, scenario });
   if ("error" in selected) return unresolved(selected);
+  if (selected.adapter.world.id !== DEPOT.id && (world === undefined || scenario === undefined)) {
+    return invalid("A filing in this world must name its world and scenario");
+  }
   const memos = selected.adapter.parseMemos(parsed.data.memos);
   if (!memos.ok) return invalid(memos.error);
   const resolved = resolveContest(registry, "POST", { world, scenario, simVersion, date });
@@ -84,6 +89,9 @@ export async function handlePost(request: Request, registry: ServerRegistry) {
   const { today, yesterday } = utcWindow(new Date());
   if (date !== today && date !== yesterday) return invalid("That shift is closed");
 
+  if (!registry.acceptsFilings(contest.world)) {
+    return Response.json({ error: "Filing for this world is not open yet." }, { status: 403 });
+  }
   if (!writesEnabled(process.env)) {
     return Response.json({ error: "Leaderboard submissions are disabled in this environment." }, { status: 403 });
   }
@@ -188,10 +196,15 @@ export async function handleGet(request: Request, registry: ServerRegistry) {
     // A bounded, repeatable UUID sample, not a sample of the highest scores.
     db.from(store.runs).select("profit").match(store.key).order("id").limit(1000),
   ]);
-  const err = top.error ?? shame.error ?? firstTry.error ?? total.error ?? loopholes.error ?? sample.error;
-  if (err) {
-    console.error("leaderboard query failed", err.code);
-    return Response.json({ error: "Leaderboard unavailable" }, { status: 500 });
+  const errors = [top, shame, firstTry, total, loopholes, sample].flatMap(({ error }) => error ? [error] : []);
+  if (errors.length > 0) {
+    const pending = adapter.storage === "contest" ? errors.find(({ code }) => MISSING_OBJECT_CODES.includes(code)) : undefined;
+    console.error("leaderboard query failed", (pending ?? errors[0]).code);
+    if (!pending) return Response.json({ error: "Leaderboard unavailable" }, { status: 500 });
+    return Response.json(
+      { error: "Rankings for this world are not ready yet. Try again later." },
+      { status: 503, headers: { "Retry-After": "60", "Cache-Control": "no-store" } },
+    );
   }
   return Response.json(
     {

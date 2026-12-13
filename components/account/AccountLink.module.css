@@ -1,0 +1,33 @@
+/* The Garage link's pill, so the pair reads as one control in either masthead. */
+.link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 11px;
+  pointer-events: auto;
+  scroll-margin-top: 72px;
+  border: 1px solid #b9b6ab;
+  border-radius: 20px;
+  background: #fbfaf7;
+  color: #17171b;
+  font: 550 11px/1.4 var(--font-geist-mono), ui-monospace, monospace;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.link svg { display: none; }
+.link::before { content: ""; position: absolute; inset: -7px 0; }
+.link:hover { background: #17171b; color: #fbfaf7; }
+.link:focus-visible { outline: 2px solid #17171b; outline-offset: 3px; }
+
+/* The word goes before the worlds or the Garage do. */
+@media (max-width: 469px) {
+  .link { width: 30px; padding: 0; }
+  .link::before { inset: -7px -4px; }
+  .link svg { display: block; }
+  .link span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { ShiftReward } from "../garage/integration/shift";
 import { palette } from "@/lib/design";
 import { LEVERS, LOOPHOLES, SHIFT_TICKS, type Incentives, type SimEventKind, type SimState } from "@/lib/sim/types";
 import { Board } from "./Board";
@@ -24,6 +25,7 @@ export interface HudProps {
   onRestart: () => void;
   onExit?: () => void;
   date?: string;
+  reward?: ShiftReward;
   onSubmit: (nickname: string) => Promise<Filing>;
 }
 
@@ -55,7 +57,7 @@ function Timeline({ s, speed, paused, onSpeed, onPause }: { s: HudSnapshot } & P
   </section>;
 }
 
-export function Hud({ getState, onMemo, onSubmit, onRestart, onExit, date, ...transport }: HudProps) {
+export function Hud({ getState, onMemo, onSubmit, onRestart, onExit, date, reward, ...transport }: HudProps) {
   const [s, setSnapshot] = useState(() => snapshot(getState()));
   const [open, setOpen] = useState<"policy" | "ledger" | null>(null);
   const [caseIndex, setCaseIndex] = useState(0);
@@ -119,7 +121,7 @@ export function Hud({ getState, onMemo, onSubmit, onRestart, onExit, date, ...tr
       <BoardNotice key={s.boardTarget.hit === undefined ? "request" : "result"} target={s.boardTarget} />}
     {discovery && <Discovery key={discovery} id={discovery} quote={s.quotes[discovery]} count={caseIndex + 1}
       onDismiss={() => setCaseIndex(i => i + 1)} />}
-    {s.phase === "ended" && !discovery && <Board s={s} onSubmit={onSubmit} onRestart={onRestart} onExit={onExit} date={date} />}
+    {s.phase === "ended" && !discovery && <Board s={s} onSubmit={onSubmit} onRestart={onRestart} onExit={onExit} date={date} reward={reward} />}
   </div>;
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LOOPHOLES } from "@/lib/sim/types";
+import ShiftReceipt from "../garage/ShiftReceipt";
 import { Breakdown } from "./Ledgers";
 import { Aligned } from "./Aligned";
 import { Coach } from "./Coach";
@@ -11,7 +12,7 @@ import { cash, number, shareReceipt, type HudSnapshot } from "./model";
 import { readCasebook } from "./casebook";
 import styles from "./hud.module.css";
 
-export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot } & Pick<HudProps, "onSubmit" | "onRestart" | "onExit" | "date">) {
+export function Board({ s, onSubmit, onRestart, onExit, date, reward }: { s: HudSnapshot } & Pick<HudProps, "onSubmit" | "onRestart" | "onExit" | "date" | "reward">) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [pending, setPending] = useState(false);
@@ -63,6 +64,7 @@ export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot
       {s.boardTarget.hit && <b>Mid-shift delivery target hit 🏅</b>}
       <p>The leaderboard only counts profit.</p>
     </div>
+    <ShiftReceipt world="depot" reward={reward} submitting={pending} />
     <div className={styles.reportGrid}>
       <section><h3>Company ledger</h3><Breakdown ledger={s.ledger} /></section>
       <section><h3>Dispatch report</h3><dl className={styles.breakdown}>

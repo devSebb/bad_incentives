@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { RELEASED_WORLDS } from "../../lib/worlds/catalog";
+import { DEPOT } from "../../lib/worlds/catalog";
 import HomeClient, { HOME_EXPERIENCES } from "../HomeClient";
 
 type Landing = (props: { stage: ReactNode; onBegin: () => void }) => ReactNode;
@@ -41,8 +41,10 @@ describe("home route server markup", () => {
     expect(html).toMatch(/<\/main>$/);
   });
 
-  it("keeps the world label in the masthead", () => {
-    expect(html).toMatch(/<span>Goal Diggers<\/span><\/div><span class="[^"]+">Depot<\/span><div class="bi-mast-status bi-mono">/);
+  it("keeps the world selector in the masthead, with the Depot current and a link to Clean City", () => {
+    expect(html).toMatch(
+      /<span>Goal Diggers<\/span><\/div><nav aria-label="Worlds" class="[^"]+"><ul class="[^"]+"><li><span aria-current="page" class="[^"]+">Depot<\/span><\/li><li><a href="\/clean-city" class="[^"]+">Clean City<\/a><\/li><\/ul><\/nav><div class="bi-mast-tools"><a class="[^"]+" href="\/account"><svg[^>]*aria-hidden="true">.*?<\/svg><span>Account<\/span><\/a><a class="[^"]+" href="\/garage\?world=depot"/,
+    );
   });
 
   it("shows no pending-world fallback and hides nothing", () => {
@@ -58,7 +60,7 @@ describe("home route server markup", () => {
     expect(streamed).not.toContain("<script");
   });
 
-  it("provides an experience for exactly the released worlds", () => {
-    expect(Object.keys(HOME_EXPERIENCES)).toEqual(RELEASED_WORLDS.map((world) => world.id));
+  it("serves only the Depot experience at /", () => {
+    expect(Object.keys(HOME_EXPERIENCES)).toEqual([DEPOT.id]);
   });
 });

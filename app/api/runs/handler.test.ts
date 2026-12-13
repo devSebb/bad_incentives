@@ -43,7 +43,8 @@ const fixtureAdapter: ServerWorldAdapter<WardMemo> = {
   seedFor: date => fixtureSeed(date),
   replay: (seed, memos) => fixtureReplay(seed, memos),
 };
-const registry = createServerRegistry([depotServerAdapter, fixtureAdapter]);
+const registry = createServerRegistry([depotServerAdapter, fixtureAdapter], ["depot", "fixture-city"]);
+const closedRegistry = createServerRegistry([depotServerAdapter, fixtureAdapter]);
 
 const date = "2026-12-10";
 const closedDate = "2026-12-01";
@@ -66,6 +67,9 @@ const otherBoard = { error: "This board uses a different version of the game." }
 const reload = { error: "This shift was played on an older version of the game. Reload the page and play again." };
 const closed = { error: "That shift is closed" };
 const disabled = { error: "Leaderboard submissions are disabled in this environment." };
+const notOpen = { error: "Filing for this world is not open yet." };
+const unnamed = { error: "A filing in this world must name its world and scenario" };
+const pending = { error: "Rankings for this world are not ready yet. Try again later." };
 
 const query = (params: Record<string, string> | [string, string][]) => `?${new URLSearchParams(params)}`;
 const get = (search = "", worlds = registry) => handleGet(new Request(url + search), worlds);
@@ -235,12 +239,27 @@ describe("a second world's board", () => {
 
   it("reports an unavailable board", async () => {
     board();
-    rpc.mockResolvedValue({ data: null, error: { code: "42883" } });
+    rpc.mockResolvedValue({ data: null, error: { code: "XX000" } });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const response = await get("?world=fixture-city");
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: "Leaderboard unavailable" });
+    expect(error.mock.calls).toEqual([["leaderboard query failed", "XX000"]]);
+  });
+
+  it("reports a contest store that does not exist yet as pending, not as an empty board", async () => {
+    board();
+    rpc.mockResolvedValue({ data: null, error: { code: "42883" } });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const response = await get("?world=fixture-city");
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("60");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toEqual(pending);
     expect(error.mock.calls).toEqual([["leaderboard query failed", "42883"]]);
+    expect(rpc.mock.calls).toEqual(fixtureBoardCalls());
+    expect(reads).toEqual(fixtureReads());
+    expect(fixtureSeed).not.toHaveBeenCalled();
   });
 });
 
@@ -275,12 +294,36 @@ describe("filing in a second world", () => {
     });
   });
 
-  it("defaults a missing scenario to the world's own", async () => {
+  it("requires the scenario to be named", async () => {
+    await expectRefused(await post({ ...fixtureRun, scenario: undefined }), unnamed);
+    await expectRefused(await post({ ...fixtureRun, scenario: undefined, memos: depotRun.memos }), unnamed);
+    await expectRefused(await post({ ...fixtureRun, scenario: undefined }, closedRegistry), unnamed);
+  });
+
+  it("refuses a valid filing with 403 unless the registry opens the world, before any database call or replay", async () => {
+    const forged = { ...fixtureRun, player, filingWorlds: ["fixture-city"], filings: true, acceptsFilings: true };
+    for (const body of [fixtureRun, forged]) {
+      const response = await post(body, closedRegistry);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(notOpen);
+    }
+    outsideProduction();
+    const response = await post(fixtureRun, closedRegistry);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual(notOpen);
+    expectUntouched();
+  });
+
+  it("still files the Depot on a registry that refuses the second world", async () => {
     allowSave();
-    const response = await post({ ...fixtureRun, scenario: undefined });
-    expect(response.status).toBe(200);
-    expect(rpc.mock.calls[1][1].p_run).toMatchObject({ world_id: "fixture-city", scenario: "fixture-day", sim_version: 1 });
-    expect(await response.json()).toMatchObject(fixtureContest());
+    expect((await post(depotRun, closedRegistry)).status).toBe(200);
+    expect(rpc.mock.calls.map(call => call[0])).toEqual(["run_gate_v3", "file_run_v3"]);
+  });
+
+  it("checks the memos, version and date before the filing gate", async () => {
+    await expectRefused(await post({ ...fixtureRun, memos: depotRun.memos }, closedRegistry), { error: WARD_ERROR });
+    await expectRefused(await post({ ...fixtureRun, simVersion: 2 }, closedRegistry), reload);
+    await expectRefused(await post({ ...fixtureRun, date: closedDate }, closedRegistry), closed);
   });
 
   it("checks claims and limits before replaying, and honors transaction-time refusals", async () => {

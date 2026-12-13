@@ -33,20 +33,23 @@ Built in the local `dev` tree as Depot v3 (`SIM_VERSION` 3). Not released; see [
 ## Identity and accounts
 
 - **Guest.** A random id is stored in the browser (`components/hud/player.ts`, key `gd.player`). The server keeps only its hash. Ranked play needs no login. *(Built.)*
-- **Limit.** Clearing storage can lose access to the nickname and local casebook. It does not delete filed scores.
-- **Accounts.** Optional email/password, email verification, password reset, cross-device history and account deletion. Require verified guest ownership before linking progress; never use a matching nickname alone. Google sign-in can follow later. *(Proposed, M6.)*
+- **Limit.** Clearing storage can lose access to the nickname, local casebook and Garage records. It does not delete filed scores.
+- **Accounts.** Optional email/password, email verification, password reset, cross-device history and account deletion. Require verified guest ownership before linking progress; never use a matching nickname alone. Google sign-in can follow later. *(Built and locally verified on the isolated M6 stack; not released, final acceptance pending. See [M6-ACCOUNTS](milestones/M6-ACCOUNTS.md#local-verification--13-december-2026) and [M6-LOCAL](milestones/M6-LOCAL.md).)*
 
 ## Progression
 
-- Progress counts two things: **qualifying shifts** (valid ranked filings) and **distinct active UTC days**.
-- There is no streak and no penalty. Five active days in one week count five. A skipped day costs nothing.
-- Medals reward skill and casebook discoveries or resolutions. The Garage displays robot service records and earned cosmetic finishes, including a possible Founders Edition commemorating the competition win. Keep robot silhouettes readable and scores unchanged.
-- Repeat filings with the same conditions and policy on one day add nothing. *(Proposed, M5.)*
+The [Robot Garage](milestones/M5-GARAGE.md) is an inspection bay, not a shop. Check each robot’s service record and fit a livery and optional accessory. Neither changes how robots work. *(Built locally, `components/garage/Garage.tsx`, `lib/garage/model.ts`.)*
+
+- **Local progress.** Count distinct completed shifts across both worlds and distinct active UTC days. Two worlds on one day give two shifts but one day. Repeating the same timed memo log in the same contest adds nothing. No streak or penalty for skipped days.
+- **Medals and liveries.** Factory and Signal blue are always available. **First shift** unlocks Founders Edition to mark the competition win, **Both worlds** unlocks After hours and **Five-day service** unlocks Service red.
+- **Cases.** Two different cases in one world earn **Field investigator** and the Inspector pin. **Aligned incentives** (Depot) or **Verified bin run** (City) unlocks Laurel. Only finished shifts count, not demos, appeals or old casebook entries.
+- **Ranked progress.** Count distinct filings and ranked UTC days separately. **On the record** requires a matching receipt from an accepted Depot filing, not a local finish or a board read. The browser record remains unverified and does not backfill an account.
 
 ## Worlds, routes and brand
 
 - The **Depot** is the default world at `/`. *(Built, `app/page.tsx`, `components/HomeClient.tsx`.)*
-- Other worlds use slug routes: `/clean-city`, `/factory`, `/hotel`, `/garden`, `/moonbase`, `/mars`, `/robot-nation`, `/algorithm`. *(Proposed.)*
+- **Clean City** at `/clean-city` (`app/clean-city/page.tsx`) asks whether a cleaner ward means a cleaner city. On the decision bench, change the pay and see why Olive might push a cup into the next ward instead of taking it to a bin. In the shift, the city measures cleanliness, resident satisfaction and costs, not robot pay. Results stay local; filing is closed. *([M4B/C](milestones/M4-LIVING-CITY.md) passed the local user playtest; not released.)*
+- Other worlds use slug routes: `/factory`, `/hotel`, `/garden`, `/moonbase`, `/mars`, `/robot-nation`, `/algorithm`. *(Proposed.)*
 - The player chooses a world. One world is active at a time, and switching changes everything together. See [WORLDS](WORLDS.md).
 - The cream editorial isometric Depot is the landing and default. Today the hero mounts the live 3D Depot and falls back to the printed SVG (`components/landing/Depot.tsx`). *(Built.)*
 - Brand tokens are in `lib/design.ts`: paper and ink, one accent at a time, mono numbers, and "Fig." frames. Worlds share this interface and voice and differ in art.

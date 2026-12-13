@@ -1,0 +1,60 @@
+/* The City board's card, in the board's own palette. Two classes deep, so the shift's element resets never win. */
+.standings {
+  --city-cream: #f7f6f2;
+  --city-ink: #17171b;
+  --city-muted: #5b5a60;
+  --city-rule: #d8d4c8;
+  --city-teal: #2e6b66;
+  --city-mono: var(--font-geist-mono, ui-monospace), ui-monospace, monospace;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: clamp(12px, 2.4vw, 20px);
+  color: var(--city-ink);
+  background: var(--city-cream);
+  border: 1px solid var(--city-rule);
+  border-radius: 6px;
+  font: 400 clamp(0.875rem, 0.82rem + 0.25vw, 0.975rem)/1.45 var(--font-geist-sans, system-ui), system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.standings .header {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px;
+  padding-bottom: 12px; border-bottom: 1px solid var(--city-rule);
+}
+.standings .title {
+  margin: 0; font: 400 clamp(1.5rem, 1.15rem + 1.6vw, 2.25rem)/1.05 var(--font-display, Georgia), Georgia, serif;
+  letter-spacing: -0.02em;
+}
+.standings .date, .standings .label {
+  font: 500 clamp(0.6875rem, 0.66rem + 0.12vw, 0.75rem)/1.4 var(--city-mono);
+  text-transform: uppercase; letter-spacing: 0.06em; color: var(--city-muted);
+}
+
+/* The button sits beside the score where there is room and drops under it where there is not. */
+.standings .body {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 24px;
+  min-height: 58px; padding-top: 14px;
+}
+.standings .local { flex: 1 1 15rem; min-width: 0; align-self: center; }
+.standings .best { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0 0 6px; }
+.standings .label { flex-basis: 100%; }
+.standings .score { font: 600 clamp(1.75rem, 1.5rem + 1vw, 2.25rem)/1.1 var(--city-mono); letter-spacing: -0.05em; color: var(--city-teal); }
+.standings .counts { white-space: nowrap; }
+.standings .note { max-width: 52ch; margin: 0; color: var(--city-muted); }
+
+.standings .toggle {
+  flex: none; display: inline-flex; align-items: center; gap: 10px;
+  min-height: 44px; padding: 0 18px;
+  border: 1px solid var(--city-ink); border-radius: 999px; background: transparent; color: var(--city-ink);
+  font: inherit; white-space: nowrap; cursor: pointer;
+}
+.standings .toggle:hover { background: #ecebe4; }
+.standings .toggle:focus-visible { outline: 2px solid var(--city-teal); outline-offset: 2px; }
+.standings .toggle span { width: 1ch; font-family: var(--city-mono); text-align: center; }
+
+/* The real board drops its own card and repeated title: it opens inside this one. */
+.standings .panel { margin-top: 12px; }
+.standings .panel[hidden] { display: none; }
+.standings .panel > section { max-width: none; padding: 0; border: 0; border-radius: 0; background: none; }
+.standings .panel h3 { display: none; }

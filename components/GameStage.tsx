@@ -9,6 +9,7 @@
  */
 import dynamic from "next/dynamic";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { depotCompletion, saveShift, type ShiftReward } from "./garage/integration/shift";
 import { openShift } from "@/components/hud/ForecastModel";
 import { ForecastPanel, type ForecastData } from "@/components/hud/ForecastPanel";
 import forecastStyles from "@/components/hud/ForecastPanel.module.css";
@@ -62,7 +63,8 @@ export default function GameStage({ renderLanding }: GameStageProps) {
   const [initialSim] = useState(() => createSim(1, "attract"));
   const simRef = useRef<SimState>(initialSim);
   useEffect(() => {
-    simRef.current = createSim(dailySeed(todayUTC()), "attract");
+    // Cache Components replays effects on return from the Garage, preserving the active shift.
+    if (simRef.current.phase === "attract") simRef.current = createSim(dailySeed(todayUTC()), "attract");
   }, []);
   const [mode, setMode] = useState<"attract" | "game">("attract");
   const [run, setRun] = useState(0);
@@ -110,6 +112,13 @@ export default function GameStage({ renderLanding }: GameStageProps) {
     return () => io.disconnect();
   }, [mode]);
   const loopOn = shouldRunClock(mode, inView, hidden, worldFailed);
+  const contestRef = useRef<Contest | null>(null);
+  const shiftRef = useRef(0);
+  const onFiled = useRef<ReturnType<typeof saveShift> | null>(null);
+  const [reward, setReward] = useState<ShiftReward>();
+  // Hiding the route invalidates in-flight requests, not the completed shift or its credit callback.
+  const visitRef = useRef(0);
+  useEffect(() => () => { visitRef.current += 1; }, []);
 
   // Fixed-step loop: TICKS_PER_SECOND × speed ticks per real second, independent of frame rate.
   // A fresh clock on each start, so a suspended demo resumes where it stopped with no catch-up.
@@ -119,15 +128,18 @@ export default function GameStage({ renderLanding }: GameStageProps) {
     let raf = 0;
     const loop = (t: number) => {
       const n = clock.advance(t, pausedRef.current ? 0 : TICKS_PER_SECOND_AT_1X * speedRef.current);
-      for (let i = 0; i < n; i++) step(simRef.current);
+      const sim = simRef.current, before = sim.phase;
+      for (let i = 0; i < n; i++) step(sim);
+      const closed = depotCompletion(contestRef.current, before, sim);
+      if (closed) {
+        const shift = shiftRef.current;
+        onFiled.current = saveShift(closed, () => shiftRef.current === shift, setReward);
+      }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [loopOn]);
-
-  const contestRef = useRef<Contest | null>(null);
-  const shiftRef = useRef(0);
 
   const startShift = useCallback(() => {
     const d = todayUTC();
@@ -135,6 +147,8 @@ export default function GameStage({ renderLanding }: GameStageProps) {
     const shift = openShift(d);
     shiftRef.current += 1;
     contestRef.current = contest;
+    onFiled.current = null;
+    setReward(undefined);
     setRunDate(d);
     simRef.current = shift.sim;
     setDayForecast(shift.forecast);
@@ -166,7 +180,12 @@ export default function GameStage({ renderLanding }: GameStageProps) {
     async (nickname: string): Promise<Filing> => {
       const s = simRef.current, contest = contestRef.current, shift = shiftRef.current;
       if (s.phase !== "ended" || !contest) return { error: "Finish the shift first." };
-      return submitFiling(contest, nickname, s.memos, getPlayerId(), () => shiftRef.current === shift);
+      const credit = onFiled.current;
+      const visit = visitRef.current;
+      const current = () => shiftRef.current === shift && visitRef.current === visit;
+      const result = await submitFiling(contest, nickname, s.memos, getPlayerId(), current);
+      if (current() && !result.error) void credit?.(result);
+      return result;
     },
     [],
   );
@@ -174,6 +193,8 @@ export default function GameStage({ renderLanding }: GameStageProps) {
   const exitGame = useCallback(() => {
     shiftRef.current += 1;
     contestRef.current = null;
+    onFiled.current = null;
+    setReward(undefined);
     simRef.current = createSim(dailySeed(todayUTC()), "attract");
     setPaused(false);
     setAtOpening(false);
@@ -221,6 +242,7 @@ export default function GameStage({ renderLanding }: GameStageProps) {
         onMemo={onMemo}
         onRestart={startShift}
         onSubmit={onSubmit}
+        reward={reward}
         onExit={exitGame}
         date={runDate}
       />

@@ -1,4 +1,5 @@
 import { SIM_VERSION } from "../sim/types";
+import { SIM_VERSION as CITY_SIM_VERSION } from "./clean-city/types";
 
 export type WorldDefinition = {
   readonly id: string;
@@ -19,7 +20,7 @@ export type Contest = {
 
 const TOKEN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const RESERVED_SLUGS: readonly string[] = ["api", "_next", "depot"];
+const RESERVED_SLUGS: readonly string[] = ["api", "_next", "depot", "garage", "account"];
 
 function isToken(value: unknown): value is string {
   return typeof value === "string" && value.length <= 40 && TOKEN.test(value);
@@ -90,7 +91,17 @@ export const DEPOT: WorldDefinition = Object.freeze({
   robotMetricLabel: "Reward credits",
 });
 
-export const RELEASED_WORLDS: readonly WorldDefinition[] = Object.freeze([DEPOT]);
+export const CLEAN_CITY: WorldDefinition = Object.freeze({
+  id: "clean-city",
+  slug: "clean-city",
+  name: "Clean City",
+  scenario: "daily",
+  simVersion: CITY_SIM_VERSION,
+  scoreLabel: "City score",
+  robotMetricLabel: "Ward clearances",
+});
+
+export const RELEASED_WORLDS: readonly WorldDefinition[] = Object.freeze([DEPOT, CLEAN_CITY]);
 
 export function worldById(id: string, worlds: readonly WorldDefinition[] = RELEASED_WORLDS): WorldDefinition | undefined {
   checkCatalog(worlds);

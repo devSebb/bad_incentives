@@ -1,0 +1,14 @@
+.receipt {
+  padding: 9px 12px;
+  background: #f0efe8;
+  border: 1px dashed #bebbb0;
+  border-radius: 6px;
+  color: #55544f;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.receipt[data-world="depot"] { margin-bottom: 14px; }
+.row { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; color: #17171b; }
+.receipt p { margin: 4px 0 0; }
+.earned { color: #125c54; font-weight: 600; }

@@ -1,0 +1,259 @@
+/* The city map: the 3D town, the print under it, and its view controls. The parent gives it a size. */
+
+/* No specificity, so a size or position in the parent's class always wins. */
+:where(.map) {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.map {
+  container-type: inline-size;
+  --map-paper: #f7f6f2;
+  --map-ink: #17171b;
+  --map-mid: #55544f;
+  --map-line: #d9d7cf;
+  --map-teal: #16797d;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--map-paper);
+  color: var(--map-ink);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+.map:focus-visible {
+  outline: 2px solid var(--map-teal);
+  outline-offset: -3px;
+}
+
+/* One finger up or down still scrolls the page; sideways drags and pinches belong to the map. */
+.view {
+  position: absolute;
+  inset: 0;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.view[data-pan="true"] {
+  cursor: grab;
+}
+
+.view[data-pan="true"]:active {
+  cursor: grabbing;
+}
+
+.scene {
+  position: absolute;
+  inset: 0;
+}
+
+/* ---------------- the print ---------------- */
+
+.print {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  background: var(--map-paper);
+  transition: opacity 0.5s ease-out, visibility 0s linear 0.5s;
+}
+
+.print[data-shown="true"] {
+  transition: none;
+}
+
+.print[data-shown="false"] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.plan {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.mover {
+  transition: transform var(--step, 0ms) linear;
+}
+
+.places text {
+  fill: #4b463c;
+  stroke: #fffdf6;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-anchor: middle;
+}
+
+.initial {
+  font-weight: 700;
+  text-anchor: middle;
+}
+
+/* ---------------- notes over the map ---------------- */
+
+.note {
+  position: absolute;
+  z-index: 4;
+  top: 10px;
+  left: 10px;
+  max-width: min(44ch, calc(100% - 20px));
+  margin: 0;
+  padding: 7px 11px;
+  border: 1px solid var(--map-line);
+  border-radius: 8px;
+  background: #fffefbf2;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--map-mid);
+  pointer-events: none;
+}
+
+.note b {
+  font-weight: 600;
+  color: var(--map-ink);
+}
+
+/* Both hosts already show the totals. Keep the explanation accessible without covering the fleet. */
+@container (max-width: 660px) {
+  .note span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* ---------------- view controls ---------------- */
+
+.controls {
+  position: absolute;
+  z-index: 5;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  overflow: hidden;
+  border: 1px solid #cfccc2;
+  border-radius: 10px;
+  background: #fffefbf2;
+  box-shadow: 0 1px 2px #2423180f, 0 4px 14px #24231814;
+}
+
+.controls button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--map-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.controls button + button {
+  border-left: 1px solid var(--map-line);
+}
+
+.controls .fit {
+  min-width: 92px;
+  padding: 0 13px 0 11px;
+}
+
+.controls button:hover {
+  background: #f1efe8;
+}
+
+.controls button:active {
+  background: #e8e5db;
+}
+
+.controls button[aria-disabled="true"] {
+  color: #a5a299;
+  background: transparent;
+  cursor: default;
+}
+
+.controls button:focus-visible {
+  outline: 2px solid var(--map-teal);
+  outline-offset: -3px;
+  border-radius: 9px;
+}
+
+/* ---------------- one label in the street ---------------- */
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 168px;
+  padding: 4px 9px 4px 7px;
+  border: 1px solid var(--map-line, #d9d7cf);
+  border-radius: 999px;
+  background: #fffefb;
+  box-shadow: 0 2px 8px #2423181f;
+  color: #17171b;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  animation: tag-in 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tag i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bot);
+  box-shadow: 0 0 0 1px #17171b33;
+}
+
+.tag b {
+  font-weight: 650;
+}
+
+.tag[data-kind="handoff"] {
+  border-color: #b9542c80;
+}
+
+.tag[data-kind="bin"] {
+  border-color: #16797d80;
+  color: #0d5659;
+}
+
+@keyframes tag-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .print,
+  .mover {
+    transition: none;
+  }
+
+  .tag {
+    animation: none;
+  }
+}

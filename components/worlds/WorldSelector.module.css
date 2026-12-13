@@ -1,12 +1,13 @@
 .label, .current, .link {
   display: inline-flex; align-items: center; min-height: 24px; padding: 0 10px; border-radius: 20px;
-  font: 500 9px/1.5 var(--font-geist-mono), ui-monospace, monospace; letter-spacing: .105em; text-transform: uppercase; white-space: nowrap;
+  font: 500 10px/1.5 var(--font-geist-mono), ui-monospace, monospace; letter-spacing: .105em; text-transform: uppercase; white-space: nowrap;
 }
 .label, .list { border: 1px solid #DEDBD3; background: #F7F6F2E8; }
 .label { flex: none; margin: 0 8px; color: #17171B; }
-.nav { flex: 0 1 auto; min-width: 0; margin: 0 8px; pointer-events: auto; }
-.list { display: flex; align-items: center; gap: 2px; max-width: 100%; margin: 0; padding: 2px; border-radius: 20px; list-style: none; overflow-x: auto; scrollbar-width: none; }
-.list li { flex: none; }
+.nav { flex: 0 1 auto; min-width: 0; max-width: 100%; margin: 0; pointer-events: auto; }
+.list { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: 100%; margin: 0; padding: 2px; border-radius: 20px; list-style: none; }
+.current, .link { position: relative; justify-content: center; min-width: 44px; }
+.current::before, .link::before { content: ""; position: absolute; inset: 50% 0 auto; height: max(44px, 100%); transform: translateY(-50%); }
 .current { background: #17171B; color: #F7F6F2; }
 .link { color: #6E6D72; text-decoration: none; }
 .link:hover { color: #17171B; }

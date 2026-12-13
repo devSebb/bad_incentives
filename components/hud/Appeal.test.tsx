@@ -260,7 +260,7 @@ describe("unranked appeal", () => {
     expect(speed).toEqual(before);
 
     const source = readFileSync(new URL("./Appeal.tsx", import.meta.url), "utf8");
-    expect(source).not.toMatch(/onSubmit|fetch|XMLHttpRequest|sendBeacon|localStorage|sessionStorage|indexedDB|cookie|casebook|useEffect/);
+    expect(source).not.toMatch(/onSubmit|fetch|XMLHttpRequest|sendBeacon|localStorage|sessionStorage|indexedDB|cookie|casebook|useEffect|garage|recordCompletion|recordFiling/);
     // The Board mounts it closed, with the snapshot and date only.
     const board = readFileSync(new URL("./Board.tsx", import.meta.url), "utf8");
     expect(count(board, "<Appeal ")).toBe(1);

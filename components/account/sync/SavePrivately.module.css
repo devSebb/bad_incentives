@@ -1,0 +1,36 @@
+/* Colours are literal: this sits in both worlds' results, which don't share variables. */
+.slip {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px dashed #bebbb0;
+}
+
+.row { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px 10px; color: #17171b; }
+.row span {
+  margin-left: 6px;
+  color: #595953;
+  font: 550 11px/1.4 var(--font-geist-mono), ui-monospace, monospace;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.slip button {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid #17171b;
+  border-radius: 6px;
+  background: #fbfaf7;
+  color: #17171b;
+  font-size: 13px;
+  font-weight: 560;
+}
+.slip button:hover:not([aria-disabled="true"]) { background: #17171b; color: #fbfaf7; }
+.slip button[aria-disabled="true"] { border-color: #bebbb0; background: #eeede7; color: #5f5e59; cursor: default; }
+
+.slip p { margin: 4px 0 0; }
+.slip p[role="status"] { color: #125c54; font-weight: 600; }
+.slip p[role="status"]:empty { margin: 0; }
+.slip p[data-failed="true"] { color: #723819; }
+
+.slip a { color: #17171b; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.slip :is(a, button):focus-visible { outline: 2px solid #17171b; outline-offset: 3px; }

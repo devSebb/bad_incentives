@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_INCENTIVES, SIM_VERSION } from "../sim/types";
-import { DEPOT, RELEASED_WORLDS, type WorldDefinition } from "./catalog";
+import { CLEAN_CITY, DEPOT, RELEASED_WORLDS, type WorldDefinition } from "./catalog";
+import { cleanCityServerAdapter } from "./clean-city/server";
+import { SIM_VERSION as CITY_SIM_VERSION } from "./clean-city/types";
 import { depotServerAdapter } from "./depot/server";
 import {
   RELEASED_SERVER_REGISTRY, createServerRegistry, releasedServerRegistry, resolveContest, resolveWorld,
@@ -78,14 +80,75 @@ describe("server registry", () => {
   });
 });
 
+describe("filing gate", () => {
+  const unknownIds = ["Depot", "depot ", "", "fixture", "Fixture-City", "nowhere", "__proto__", "constructor", "toString"];
+
+  it("lets only the Depot file by default", () => {
+    expect(registry.acceptsFilings("depot")).toBe(true);
+    expect(registry.acceptsFilings("fixture-city")).toBe(false);
+    for (const id of unknownIds) expect(registry.acceptsFilings(id)).toBe(false);
+  });
+
+  it("opens exactly the worlds it is given", () => {
+    const adapters = [depotServerAdapter, fixtureAdapter];
+    const accepted = (filingWorlds: string[]) => {
+      const { acceptsFilings } = createServerRegistry(adapters, filingWorlds);
+      return ["depot", "fixture-city"].filter(id => acceptsFilings(id));
+    };
+    expect(accepted(["depot", "fixture-city"])).toEqual(["depot", "fixture-city"]);
+    expect(accepted(["fixture-city"])).toEqual(["fixture-city"]);
+    expect(accepted(["depot", "depot"])).toEqual(["depot"]);
+    expect(accepted([])).toEqual([]);
+    for (const id of unknownIds) expect(createServerRegistry(adapters, ["depot", "fixture-city"]).acceptsFilings(id)).toBe(false);
+    expect(releasedServerRegistry(adapters, [DEPOT, FIXTURE]).acceptsFilings("fixture-city")).toBe(false);
+    expect(releasedServerRegistry(adapters, [DEPOT, FIXTURE], ["depot", "fixture-city"]).acceptsFilings("fixture-city")).toBe(true);
+  });
+
+  it("does not follow later changes to the list it was given", () => {
+    const filingWorlds = ["depot"];
+    const gated = createServerRegistry([depotServerAdapter, fixtureAdapter], filingWorlds);
+    filingWorlds.push("fixture-city");
+    expect(gated.acceptsFilings("fixture-city")).toBe(false);
+    expect(Object.isFrozen(gated)).toBe(true);
+  });
+
+  it("rejects a filing world that has no adapter", () => {
+    expect(() => createServerRegistry([depotServerAdapter], ["depot", "fixture-city"])).toThrow(/No server adapter for filing world "fixture-city"/);
+    expect(() => createServerRegistry([depotServerAdapter, fixtureAdapter], ["Fixture-City"])).toThrow(/No server adapter for filing world "Fixture-City"/);
+    expect(() => createServerRegistry([depotServerAdapter], ["clean-city"])).toThrow(/No server adapter for filing world "clean-city"/);
+    expect(() => createServerRegistry([fixtureAdapter])).toThrow(/No server adapter for filing world "depot"/);
+    expect(() => releasedServerRegistry([depotServerAdapter, fixtureAdapter], [DEPOT, FIXTURE], ["nowhere"])).toThrow(/No server adapter for filing world "nowhere"/);
+  });
+});
+
 describe("released registry", () => {
-  it("contains exactly the Depot", () => {
+  it("contains exactly the Depot and Clean City", () => {
     expect(RELEASED_SERVER_REGISTRY.worlds).toEqual(RELEASED_WORLDS);
-    expect(RELEASED_SERVER_REGISTRY.worlds.map(world => world.id)).toEqual(["depot"]);
+    expect(RELEASED_SERVER_REGISTRY.worlds.map(world => world.id)).toEqual(["depot", "clean-city"]);
     expect(RELEASED_SERVER_REGISTRY.adapter("depot")).toBe(depotServerAdapter);
     expect(RELEASED_SERVER_REGISTRY.adapter("depot")?.world).toBe(DEPOT);
     expect(RELEASED_SERVER_REGISTRY.adapter("depot")?.world.simVersion).toBe(SIM_VERSION);
+    expect(RELEASED_SERVER_REGISTRY.adapter("clean-city")).toBe(cleanCityServerAdapter);
+    expect(RELEASED_SERVER_REGISTRY.adapter("clean-city")?.world).toBe(CLEAN_CITY);
+    expect(RELEASED_SERVER_REGISTRY.adapter("clean-city")?.world.simVersion).toBe(CITY_SIM_VERSION);
+    expect(CITY_SIM_VERSION).toBe(3);
+    expect(RELEASED_SERVER_REGISTRY.adapter("clean-city")?.world.simVersion).not.toBe(1);
     expect(RELEASED_SERVER_REGISTRY.adapter("fixture-city")).toBeUndefined();
+  });
+
+  it("keeps Clean City in the contest store and the Depot in the legacy store", () => {
+    expect(RELEASED_SERVER_REGISTRY.adapter("clean-city")?.storage).toBe("contest");
+    expect(RELEASED_SERVER_REGISTRY.adapter("depot")?.storage).toBe("depot-legacy");
+    const legacyCity = { ...cleanCityServerAdapter, storage: "depot-legacy" as const };
+    expect(() => createServerRegistry([depotServerAdapter, legacyCity])).toThrow(/Invalid storage for world "clean-city"/);
+  });
+
+  it("accepts filings for the Depot and refuses them for Clean City", () => {
+    expect(RELEASED_SERVER_REGISTRY.acceptsFilings("depot")).toBe(true);
+    expect(RELEASED_SERVER_REGISTRY.acceptsFilings("clean-city")).toBe(false);
+    for (const id of ["Clean-City", "clean-city ", "cleancity", "", "fixture-city"]) expect(RELEASED_SERVER_REGISTRY.acceptsFilings(id)).toBe(false);
+    expect(Object.isFrozen(RELEASED_SERVER_REGISTRY)).toBe(true);
+    expect(releasedServerRegistry([depotServerAdapter, cleanCityServerAdapter]).acceptsFilings("clean-city")).toBe(false);
   });
 
   it("requires an adapter for every released world", () => {
@@ -101,7 +164,8 @@ describe("released registry", () => {
   });
 
   it("rejects an adapter for an unreleased world", () => {
-    expect(() => releasedServerRegistry([depotServerAdapter, fixtureAdapter])).toThrow(/unreleased world/);
+    expect(() => releasedServerRegistry([depotServerAdapter, cleanCityServerAdapter, fixtureAdapter])).toThrow(/unreleased world/);
+    expect(() => releasedServerRegistry([depotServerAdapter])).toThrow(/Missing server adapter for released world "clean-city"/);
   });
 });
 
@@ -138,7 +202,7 @@ describe("contest resolver", () => {
   it("knows only the worlds in its own registry", () => {
     expect(resolveWorld(RELEASED_SERVER_REGISTRY, { world: "fixture-city" })).toEqual(unknownWorld);
     expect(resolveWorld(RELEASED_SERVER_REGISTRY, {})).toEqual({ adapter: depotServerAdapter });
-    expect(resolveWorld(createServerRegistry([fixtureAdapter]), {})).toEqual(unknownWorld);
+    expect(resolveWorld(createServerRegistry([fixtureAdapter], []), {})).toEqual(unknownWorld);
     expect(resolveWorld(registry, { world: "fixture-city" })).toEqual({ adapter: fixtureAdapter });
   });
 
@@ -181,6 +245,26 @@ describe("contest resolver", () => {
     expect(resolveContest(registry, "GET", { world: "nowhere", scenario: "nothing", simVersion: "x", date: DATE })).toEqual(unknownWorld);
     expect(resolveContest(registry, "GET", { world: "depot", scenario: "nothing", simVersion: "x", date: DATE })).toEqual(unknownContest);
     expect(resolveContest(registry, "GET", { world: "depot", scenario: "daily", simVersion: "x", date: DATE })).toEqual(otherBoard);
+  });
+});
+
+describe("the released worlds on a shared version number", () => {
+  const released = [["depot", depotServerAdapter], ["clean-city", cleanCityServerAdapter]] as const;
+
+  it("resolves version 3 to the named world only", () => {
+    expect([SIM_VERSION, CITY_SIM_VERSION]).toEqual([3, 3]);
+    for (const [world, adapter] of released) {
+      const contest = { world, date: DATE, scenario: "daily", simVersion: 3 };
+      expect(resolveContest(RELEASED_SERVER_REGISTRY, "GET", { world, simVersion: "3", date: DATE })).toEqual({ adapter, contest });
+      expect(resolveContest(RELEASED_SERVER_REGISTRY, "POST", { world, simVersion: 3, date: DATE })).toEqual({ adapter, contest });
+    }
+    expect(resolveContest(RELEASED_SERVER_REGISTRY, "POST", { simVersion: 3, date: DATE })).toMatchObject({ adapter: depotServerAdapter });
+  });
+
+  it.each([1, 2, 4])("refuses Clean City version %i for both a board read and a filing", simVersion => {
+    const world = "clean-city";
+    expect(resolveContest(RELEASED_SERVER_REGISTRY, "GET", { world, simVersion: String(simVersion), date: DATE })).toEqual(otherBoard);
+    expect(resolveContest(RELEASED_SERVER_REGISTRY, "POST", { world, simVersion, date: DATE })).toEqual(reload);
   });
 });
 

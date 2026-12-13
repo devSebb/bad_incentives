@@ -1,0 +1,38 @@
+/* Colours come from the Garage sheet. The row keeps its height while the records open, so the bay doesn't jump. */
+.owner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 20px;
+  min-height: 46px;
+  border-top: 1px solid var(--line);
+  color: var(--mid);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.owner p { display: flex; align-items: baseline; gap: 2px 12px; min-width: 0; padding-block: 10px; }
+.owner strong {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: var(--ink);
+  font: 550 11px/1.45 var(--mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.owner[data-owner="account"] strong { border-color: #235c54; background: #235c54; color: white; }
+.owner b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.owner :is(a, button) {
+  flex: none;
+  padding-block: 12px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.owner :is(a, button):hover { text-decoration: underline; text-underline-offset: 4px; }
+
+@media (max-width: 740px) {
+  .owner p { flex-wrap: wrap; }
+}
