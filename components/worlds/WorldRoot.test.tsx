@@ -1,7 +1,7 @@
 import { lazy, type ComponentType, type ReactNode } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { DEPOT, RELEASED_WORLDS, type WorldDefinition } from "../../lib/worlds/catalog";
+import { CLEAN_CITY, DEPOT, RELEASED_WORLDS, type WorldDefinition } from "../../lib/worlds/catalog";
 import type { WorldExperienceProps } from "./registry";
 import WorldRoot from "./WorldRoot";
 
@@ -146,11 +146,27 @@ describe("world root", () => {
     expect(Sync).not.toHaveBeenCalled();
   });
 
-  it("defaults to the released worlds, where the only world is a label and not a link", () => {
-    expect(RELEASED_WORLDS).toEqual([DEPOT]);
-    const html = renderToStaticMarkup(<WorldRoot worldId={DEPOT.id} experiences={{ [DEPOT.id]: FixtureA }} />);
+  it("shows a single world as a label and not a link", () => {
+    const html = renderToStaticMarkup(<WorldRoot worldId={DEPOT.id} worlds={[DEPOT]} experiences={{ [DEPOT.id]: FixtureA }} />);
     expect(html).toMatch(/^<main data-world="depot"><header><span class="[^"]+">Depot<\/span><\/header>/);
     for (const tag of ["<a", "<nav", "<button"]) expect(html).not.toContain(tag);
     expectNoFallback(html);
+  });
+
+  it("defaults to the released worlds, with the Depot current and a link to Clean City", () => {
+    expect(RELEASED_WORLDS).toEqual([DEPOT, CLEAN_CITY]);
+    const html = renderToStaticMarkup(<WorldRoot worldId={DEPOT.id} experiences={{ [DEPOT.id]: FixtureA }} />);
+    expect(html).toMatch(/^<main data-world="depot"><header><nav aria-label="Worlds"[^>]*>.*<\/nav><\/header>/);
+    expect(html).toMatch(/<span aria-current="page"[^>]*>Depot<\/span>/);
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(html.match(/<a\b[^>]*>.*?<\/a>/g)).toEqual([expect.stringMatching(/^<a href="\/clean-city"[^>]*>Clean City<\/a>$/)]);
+    expect(html).not.toContain("<button");
+    expectNoFallback(html);
+  });
+
+  it("is not found for Clean City where only the Depot has an experience", () => {
+    const Sync = vi.fn(FixtureA);
+    expect(notFoundDigest(<WorldRoot worldId={CLEAN_CITY.id} experiences={{ [DEPOT.id]: Sync }} />)).toBe("NEXT_HTTP_ERROR_FALLBACK;404");
+    expect(Sync).not.toHaveBeenCalled();
   });
 });

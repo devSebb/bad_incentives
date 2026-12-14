@@ -1,4 +1,5 @@
-import { DEPOT, RELEASED_WORLDS, worldById, type Contest, type WorldDefinition } from "./catalog";
+import { CLEAN_CITY, CLEAN_CITY_FILING_OPEN, DEPOT, RELEASED_WORLDS, worldById, type Contest, type WorldDefinition } from "./catalog";
+import { cleanCityServerAdapter } from "./clean-city/server";
 import { depotServerAdapter } from "./depot/server";
 
 /** Where a world's runs live: the Depot daily board keeps the legacy `runs` store, everything else is contest-keyed. */
@@ -26,6 +27,7 @@ export type ServerWorldAdapter<Memo = unknown> = {
 export type ServerRegistry = {
   readonly worlds: readonly WorldDefinition[];
   adapter(id: string): ServerWorldAdapter | undefined;
+  acceptsFilings(worldId: string): boolean;
 };
 
 export type ContestError = { status: 400; error: string };
@@ -44,7 +46,9 @@ const VERSION_ERROR: Record<ContestMode, string> = {
 
 const refuse = (error: string): ContestError => ({ status: 400, error });
 
-export function createServerRegistry(adapters: readonly ServerWorldAdapter[]): ServerRegistry {
+export function createServerRegistry(
+  adapters: readonly ServerWorldAdapter[], filingWorlds: readonly string[] = [DEPOT.id],
+): ServerRegistry {
   const worlds = Object.freeze(adapters.map(adapter => adapter.world));
   worldById(DEPOT.id, worlds);
   const byId = new Map<string, ServerWorldAdapter>();
@@ -55,22 +59,29 @@ export function createServerRegistry(adapters: readonly ServerWorldAdapter[]): S
     if (adapter.storage !== storage) throw new Error(`Invalid storage for world "${id}"`);
     byId.set(id, adapter);
   }
-  return Object.freeze({ worlds, adapter: (id: string) => byId.get(id) });
+  const filing = new Set(filingWorlds);
+  for (const id of filing) {
+    if (!byId.has(id)) throw new Error(`No server adapter for filing world "${id}"`);
+  }
+  return Object.freeze({ worlds, adapter: (id: string) => byId.get(id), acceptsFilings: (id: string) => filing.has(id) });
 }
 
 /** Exactly one adapter per released world, each built on the catalog's own definition. */
 export function releasedServerRegistry(
   adapters: readonly ServerWorldAdapter[], released: readonly WorldDefinition[] = RELEASED_WORLDS,
+  filingWorlds: readonly string[] = [DEPOT.id],
 ): ServerRegistry {
-  const registry = createServerRegistry(adapters);
+  const registry = createServerRegistry(adapters, []);
   for (const world of released) {
     if (registry.adapter(world.id)?.world !== world) throw new Error(`Missing server adapter for released world "${world.id}"`);
   }
   if (adapters.length !== released.length) throw new Error("Server adapter for an unreleased world");
-  return registry;
+  return createServerRegistry(adapters, filingWorlds);
 }
 
-export const RELEASED_SERVER_REGISTRY = releasedServerRegistry([depotServerAdapter]);
+export const RELEASED_SERVER_REGISTRY = releasedServerRegistry(
+  [depotServerAdapter, cleanCityServerAdapter], RELEASED_WORLDS, CLEAN_CITY_FILING_OPEN ? [DEPOT.id, CLEAN_CITY.id] : [DEPOT.id],
+);
 
 /** The world and its scenario. A missing world is the Depot; a missing scenario is the world's own. */
 export function resolveWorld(

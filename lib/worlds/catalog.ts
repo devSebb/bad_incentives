@@ -1,4 +1,6 @@
 import { SIM_VERSION } from "../sim/types";
+import { SIM_VERSION as CITY_SIM_VERSION } from "./clean-city/types";
+import { isCalendarDate } from "./utc";
 
 export type WorldDefinition = {
   readonly id: string;
@@ -18,7 +20,6 @@ export type Contest = {
 };
 
 const TOKEN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const RESERVED_SLUGS: readonly string[] = ["api", "_next", "depot"];
 
 function isToken(value: unknown): value is string {
@@ -35,14 +36,6 @@ function isLabel(value: unknown) {
 
 function isSimVersion(value: unknown) {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 2_147_483_647;
-}
-
-function isDate(value: unknown) {
-  if (typeof value !== "string" || !DATE.test(value)) return false;
-  const year = Number(value.slice(0, 4)), month = Number(value.slice(5, 7)), day = Number(value.slice(8, 10));
-  if (year === 0) return false;
-  const utc = new Date(`${value}T00:00:00Z`);
-  return utc.getUTCFullYear() === year && utc.getUTCMonth() === month - 1 && utc.getUTCDate() === day;
 }
 
 function check(valid: boolean, field: string): asserts valid {
@@ -75,7 +68,7 @@ function checkCatalog(worlds: readonly WorldDefinition[]) {
 function checkContest(contest: Contest) {
   check(typeof contest === "object" && contest !== null, "contest");
   check(isToken(contest.world), "contest world");
-  check(isDate(contest.date), "contest date");
+  check(isCalendarDate(contest.date), "contest date");
   check(isToken(contest.scenario), "contest scenario");
   check(isSimVersion(contest.simVersion), "contest simVersion");
 }
@@ -90,7 +83,19 @@ export const DEPOT: WorldDefinition = Object.freeze({
   robotMetricLabel: "Reward credits",
 });
 
-export const RELEASED_WORLDS: readonly WorldDefinition[] = Object.freeze([DEPOT]);
+export const CLEAN_CITY: WorldDefinition = Object.freeze({
+  id: "clean-city",
+  slug: "clean-city",
+  name: "Clean City",
+  scenario: "daily",
+  simVersion: CITY_SIM_VERSION,
+  scoreLabel: "City score",
+  robotMetricLabel: "Ward clearances",
+});
+
+export const RELEASED_WORLDS: readonly WorldDefinition[] = Object.freeze([DEPOT, CLEAN_CITY]);
+// Open only in a reviewed release after legacy writer retirement and grant checks.
+export const CLEAN_CITY_FILING_OPEN = false;
 
 export function worldById(id: string, worlds: readonly WorldDefinition[] = RELEASED_WORLDS): WorldDefinition | undefined {
   checkCatalog(worlds);
@@ -109,7 +114,7 @@ export function worldPath(world: WorldDefinition): string {
 
 export function contestFor(world: WorldDefinition, date: string): Contest {
   checkWorld(world);
-  check(isDate(date), "contest date");
+  check(isCalendarDate(date), "contest date");
   return Object.freeze({ world: world.id, date, scenario: world.scenario, simVersion: world.simVersion });
 }
 

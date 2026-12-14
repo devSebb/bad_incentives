@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { SIM_VERSION } from "../sim/types";
+import { SIM_VERSION as CITY_SIM_VERSION } from "./clean-city/types";
 import {
-  DEPOT, RELEASED_WORLDS, boardUrl, contestFor, contestKey, sameContest, worldById, worldBySlug, worldPath,
+  CLEAN_CITY, DEPOT, RELEASED_WORLDS, boardUrl, contestFor, contestKey, sameContest, worldById, worldBySlug, worldPath,
   type Contest, type WorldDefinition,
 } from "./catalog";
 
@@ -35,7 +36,7 @@ const INVALID_CONTESTS: [string, Contest][] = [
 ];
 
 describe("released worlds", () => {
-  it("ships only the Depot, on the engine's rules version", () => {
+  it("ships the Depot on the engine's rules version, then Clean City on its own", () => {
     expect(DEPOT).toEqual({
       id: "depot",
       slug: "",
@@ -46,11 +47,23 @@ describe("released worlds", () => {
       robotMetricLabel: "Reward credits",
     });
     expect(DEPOT.simVersion).toBe(SIM_VERSION);
-    expect(RELEASED_WORLDS.map(w => w.id)).toEqual(["depot"]);
+    expect(CLEAN_CITY).toEqual({
+      id: "clean-city",
+      slug: "clean-city",
+      name: "Clean City",
+      scenario: "daily",
+      simVersion: CITY_SIM_VERSION,
+      scoreLabel: "City score",
+      robotMetricLabel: "Ward clearances",
+    });
+    expect([DEPOT.simVersion, CLEAN_CITY.simVersion]).toEqual([3, 3]);
+    expect(RELEASED_WORLDS.map(w => w.id)).toEqual(["depot", "clean-city"]);
     expect(RELEASED_WORLDS[0]).toBe(DEPOT);
+    expect(RELEASED_WORLDS[1]).toBe(CLEAN_CITY);
   });
   it("is frozen", () => {
     expect(Object.isFrozen(DEPOT)).toBe(true);
+    expect(Object.isFrozen(CLEAN_CITY)).toBe(true);
     expect(Object.isFrozen(RELEASED_WORLDS)).toBe(true);
   });
 });
@@ -60,11 +73,15 @@ describe("lookups", () => {
     expect(worldById("depot")).toBe(DEPOT);
     expect(worldBySlug("")).toBe(DEPOT);
   });
+  it("finds Clean City by its id and slug", () => {
+    expect(worldById("clean-city")).toBe(CLEAN_CITY);
+    expect(worldBySlug("clean-city")).toBe(CLEAN_CITY);
+  });
   it.each(["Depot", " depot", "depot ", "", "__proto__", "constructor", "toString"])("has no world with id %j", id => {
     expect(worldById(id)).toBeUndefined();
     expect(worldById(id, CATALOG)).toBeUndefined();
   });
-  it.each(["/", "/depot", "depot", "Clean-City", "clean-city", "constructor", "../x"])("has no world at slug %j", slug => {
+  it.each(["/", "/depot", "depot", "Clean-City", "factory", "hotel", "constructor", "../x"])("has no world at slug %j", slug => {
     expect(worldBySlug(slug)).toBeUndefined();
     expect(worldBySlug(slug, CATALOG)).toBeUndefined();
   });
@@ -79,6 +96,7 @@ describe("lookups", () => {
   });
   it("maps the Depot to the root and other worlds to their slug", () => {
     expect(worldPath(DEPOT)).toBe("/");
+    expect(worldPath(CLEAN_CITY)).toBe("/clean-city");
     expect(worldPath(FIXTURE)).toBe("/fixture-city");
     expect(() => worldPath({ ...FIXTURE, slug: "a/b" })).toThrow(/world slug/);
   });
@@ -155,6 +173,23 @@ describe("contests", () => {
     expect(fixture.get("scenario")).toBe("fixture-day");
     expect(fixture.get("scenario")).not.toBe(parsed.searchParams.get("scenario"));
     expect(fixture.get("simVersion")).toBe("1");
+  });
+  it("gives Clean City its own contest key and board URL", () => {
+    const city = contestFor(CLEAN_CITY, DATE);
+    expect(contestKey(city)).not.toBe(contestKey(BASE));
+    const url = boardUrl(city);
+    expect(url).toContain("world=clean-city");
+    expect(url).toContain(`simVersion=${CITY_SIM_VERSION}`);
+  });
+  it("keeps the Depot and Clean City apart although both are on version 3", () => {
+    const city = contestFor(CLEAN_CITY, DATE);
+    expect([BASE.simVersion, city.simVersion]).toEqual([3, 3]);
+    expect([BASE.date, BASE.scenario]).toEqual([city.date, city.scenario]);
+    expect(sameContest(BASE, city)).toBe(false);
+    expect(contestKey(BASE)).toBe(`["depot","${DATE}","daily",3]`);
+    expect(contestKey(city)).toBe(`["clean-city","${DATE}","daily",3]`);
+    expect(boardUrl(BASE)).toBe(`/api/runs?world=depot&date=${DATE}&scenario=daily&simVersion=3`);
+    expect(boardUrl(city)).toBe(`/api/runs?world=clean-city&date=${DATE}&scenario=daily&simVersion=3`);
   });
   it("compares all four fields", () => {
     expect(sameContest(BASE, BASE)).toBe(true);

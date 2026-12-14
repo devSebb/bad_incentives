@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DEPOT, RELEASED_WORLDS, type WorldDefinition } from "../../lib/worlds/catalog";
+import { CLEAN_CITY, DEPOT, RELEASED_WORLDS, type WorldDefinition } from "../../lib/worlds/catalog";
 import WorldSelector from "./WorldSelector";
 
 const fixture = (id: string, name: string): WorldDefinition => ({
@@ -12,9 +12,25 @@ const anchors = (html: string) => html.match(/<a\b[^>]*>.*?<\/a>/g) ?? [];
 
 describe("world selector", () => {
   it("shows the only released world as a plain label, with nothing to press", () => {
-    const html = render(RELEASED_WORLDS, DEPOT.id);
+    const html = render([DEPOT], DEPOT.id);
     expect(html).toMatch(/^<span class="[^"]+">Depot<\/span>$/);
     for (const tag of ["<a", "<button", "<nav", "href", "aria-current", "role="]) expect(html).not.toContain(tag);
+  });
+
+  it("on the Depot, marks it current and links only to Clean City", () => {
+    const html = render(RELEASED_WORLDS, DEPOT.id);
+    expect(html).toMatch(/^<nav aria-label="Worlds" class="[^"]+"><ul class="[^"]+">.*<\/ul><\/nav>$/);
+    expect(html).toMatch(/<li><span aria-current="page" class="[^"]+">Depot<\/span><\/li>/);
+    expect(html.match(/aria-current/g)).toHaveLength(1);
+    expect(anchors(html)).toEqual([expect.stringMatching(/^<a href="\/clean-city" class="[^"]+">Clean City<\/a>$/)]);
+  });
+
+  it("on Clean City, marks it current and links only to the Depot at the root", () => {
+    const html = render(RELEASED_WORLDS, CLEAN_CITY.id);
+    expect(html).toMatch(/^<nav aria-label="Worlds" class="[^"]+"><ul class="[^"]+">.*<\/ul><\/nav>$/);
+    expect(html).toMatch(/<li><span aria-current="page" class="[^"]+">Clean City<\/span><\/li>/);
+    expect(html.match(/aria-current/g)).toHaveLength(1);
+    expect(anchors(html)).toEqual([expect.stringMatching(/^<a href="\/" class="[^"]+">Depot<\/a>$/)]);
   });
 
   it("renders nothing without worlds", () => {

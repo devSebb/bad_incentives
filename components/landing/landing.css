@@ -13,10 +13,8 @@
 .bi-depot { position: absolute; inset: 0; overflow: hidden; background-image: radial-gradient(#d5d2c9 1px,transparent 1px), radial-gradient(#d5d2c9 1px,transparent 1px); background-size: 34px 20px; background-position: 0 0,17px 10px; }
 .bi-depot::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 67% 40%,transparent 1%,#f7f6f270 54%,var(--bi-paper) 93%); }
 .bi-depot svg { position: absolute; width: min(67%,1100px); height: 78%; top: 3%; right: 0; filter: drop-shadow(9px 17px 11px #29271812); }
-.bi-mast { position: absolute; z-index: 2; inset: 0 0 auto; height: 79px; padding: 0 clamp(22px,4.15vw,80px); display: flex; align-items: center; justify-content: space-between; pointer-events: none; background: linear-gradient(to bottom,#f7f6f2eb,#f7f6f200); }
+.bi-mast { position: absolute; z-index: 2; inset: 0 0 auto; min-height: 79px; padding: 8px clamp(22px,4.15vw,80px); display: flex; flex-wrap: wrap; align-items: center; align-content: center; justify-content: space-between; gap: 8px 16px; pointer-events: none; background: linear-gradient(to bottom,#f7f6f2eb,#f7f6f200); }
 .bi-brand { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 650; letter-spacing: -.055em; }
-.bi-mast-status { display: inline-flex; align-items: center; gap: 8px; background: #f7f6f2e8; border: 1px solid var(--bi-line); padding: 6px 10px; border-radius: 20px; font-size: 9px; }
-.bi-mast-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--bi-ink); }
 .bi-hero-overlay { position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 0 clamp(22px,5vw,94px) clamp(30px,6vh,78px); pointer-events: none; }
 .bi-hero-copy { position: relative; max-width: 100%; pointer-events: auto; isolation: isolate; }
 .bi-hero-copy::before { content: ""; position: absolute; z-index: -1; inset: -48px -60px -64px -100px; pointer-events: none; background: radial-gradient(ellipse at 28% 57%,#f7f6f2 35%,#f7f6f2f2 55%,#f7f6f200 76%); }
@@ -140,7 +138,7 @@
 .bi-route-b { animation: bi-drive-b 5.8s ease-in-out infinite alternate; }
 @media (max-width: 760px) {
   .bi-hero-overlay { padding-bottom: max(26px,env(safe-area-inset-bottom)); }
-  .bi-mast { height: 65px; }
+  .bi-mast { min-height: 65px; }
   .bi-depot svg { width: 104%; height: 60%; right: -2%; top: 5%; }
   .bi-hero::after { content: ""; position: absolute; z-index: 0; bottom: 0; left: 0; width: 100%; height: 50%; background: linear-gradient(0deg,var(--bi-paper) 10%,#f7f6f2e8 48%,#f7f6f200 98%); pointer-events: none; }
   .bi-hero-overlay { z-index: 1; }
@@ -159,6 +157,9 @@
   .bi-cards { grid-template-columns: repeat(2,1fr); }
   .bi-gold { grid-column: 1 / -1; }
   .bi-ledger-top { margin-bottom: 18px; }
+}
+@media (max-width: 559px) {
+  .bi-brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (max-width: 520px) {
   .bi-hero { min-height: 480px; }
@@ -180,6 +181,13 @@
   .bi-twin { font-size: 11px; }
   .bi-levers dl { grid-template-columns: repeat(2,1fr); }
   .bi-examples li { gap: 16px; }
+}
+@media (max-width: 469px) {
+  .bi-mast { column-gap: 8px; }
+}
+@media (max-width: 374px) {
+  .bi-mast { column-gap: 8px; padding-inline: 12px; }
+  .bi-brand svg { width: 24px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bi-route-a, .bi-route-b, .bi-blink { animation: none; }

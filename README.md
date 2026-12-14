@@ -8,10 +8,10 @@ conditions, shown as a forecast before the shift. Set six incentives before
 with what the company made. One shift takes about three minutes at 2×. Sound is
 optional and off until you turn it on.
 
-**The Depot is the only playable world today, at `/`.** [Clean City](docs/WORLDS.md#clean-city)
-is the first planned expansion, not a route you can visit yet. The codebase has a
-world catalog (`lib/worlds/catalog.ts`) and a selector that lists released worlds only, which
-is the Depot. Multi-world support is built but not released; see [ROADMAP](docs/ROADMAP.md) M3.
+**The Depot is at `/`. [Clean City](docs/WORLDS.md#clean-city) is at `/clean-city`, and its board can
+be read. City filing stays closed while `CLEAN_CITY_FILING_OPEN` (`lib/worlds/catalog.ts`) is `false`;
+the server then returns 403 ("Filing for this world is not open yet.").** The catalog lists both
+released worlds. Multi-world support is not yet released; see [ROADMAP](docs/ROADMAP.md) M3 and M4.
 
 ## Run locally
 
@@ -40,6 +40,7 @@ these through client code.
 ```bash
 pnpm test
 pnpm lint
+pnpm exec next typegen # on a fresh tree, before tsc
 pnpm exec tsc --noEmit --incremental false
 pnpm build
 ```
@@ -63,9 +64,15 @@ Inspect the report and confirm the cluster has stopped before cleaning up that f
 It is a tuning script, not a gate. The SQL suite above is not part of `pnpm test`, and no CI
 workflow runs it (see [ENGINEERING_STANDARDS](docs/ENGINEERING_STANDARDS.md) §1 and §7).
 
+The filing HTTP harness in [`tests/filing/`](tests/filing/) is also run by hand, not by `pnpm test`.
+The self-test needs no database: `pnpm exec tsx --conditions=react-server tests/filing/g1-selftest.ts`.
+The live harness (`tests/filing/g1-harness.ts`) needs an isolated local Supabase stack outside the
+repository. Never point it at a shared or hosted database.
+
 ## Project guide
 
 - [Vision](docs/VISION.md) · [Milestones and acceptance criteria](docs/ROADMAP.md)
 - [Nine world designs](docs/WORLDS.md) · [Connected worlds, deferred](docs/future/connected-worlds.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Engineering and release checks](docs/ENGINEERING_STANDARDS.md)
 - [Dated baseline and release blockers](docs/BASELINE.md)
+- [Release checklist and notes for this branch](docs/RELEASE_CHECKLIST.md)

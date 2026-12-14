@@ -83,7 +83,8 @@ export function Board({ s, onSubmit, onRestart, onExit, date }: { s: HudSnapshot
     <Appeal s={s} date={date} />
     <form onSubmit={send} className={styles.form}>
       <label htmlFor="shift-nickname" className={styles.overline}>Board nickname</label>
-      <div><input id="shift-nickname" autoComplete="nickname" required maxLength={20} placeholder="Your nickname" disabled={pending || !!receipt} value={name} onChange={e => setName(e.target.value)} />
+      <p id="shift-filing-note">Your nickname and score are public. Future weekly boards may group this browser’s scores under your latest nickname that week.</p>
+      <div><input id="shift-nickname" aria-describedby="shift-filing-note" autoComplete="nickname" required maxLength={20} placeholder="Your nickname" disabled={pending || !!receipt} value={name} onChange={e => setName(e.target.value)} />
         <button className={styles.primary} disabled={!name.trim() || pending || !!receipt}>{receipt ? "Filed ✓" : pending ? "Submitting…" : "Submit to today’s board"}</button></div>
       <p role="status">{feedback}</p>
     </form>

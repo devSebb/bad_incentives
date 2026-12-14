@@ -7,6 +7,7 @@ const memos = [{ tick: 0, incentives: { speedBonus: 2 } }];
 const echo = { world: "fixture-a", date: "2026-12-11", scenario: "daily", simVersion: 7 };
 const receipt = { ...echo, rank: 3, profit: 120.5, percentile: 80, firstAttempt: true };
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const notFound = () => new Response("<!DOCTYPE html><html>Not Found</html>", { status: 404, headers: { "Content-Type": "text/html" } });
 const sender = (response: Response | Promise<Response>) => vi.fn<typeof fetch>(async () => response);
 const current = () => true;
 
@@ -55,22 +56,23 @@ describe("receipt echo", () => {
 });
 
 describe("filing a shift", () => {
-  it("posts the flat body as JSON to /api/runs and returns the echoed receipt", async () => {
+  it("posts the flat body as JSON to /api/runs/v3 and returns the echoed receipt", async () => {
     const send = sender(reply(receipt));
     expect(await submitFiling(contest, "Crew", memos, "player-1234567890", current, send)).toEqual(receipt);
     expect(send).toHaveBeenCalledTimes(1);
     const [url, init] = send.mock.calls[0];
-    expect(url).toBe("/api/runs");
+    expect(url).toBe("/api/runs/v3");
     expect(init?.method).toBe("POST");
     expect(init?.headers).toEqual({ "Content-Type": "application/json" });
     expect(JSON.parse(String(init?.body))).toEqual({ nickname: "Crew", ...echo, memos, player: "player-1234567890" });
   });
 
-  it("does not report success for a 200 that fails to echo this shift's contest", async () => {
+  it("does not report success for a 200 with a wrong contest or incomplete receipt", async () => {
     const unconfirmed = { error: "Filing could not be confirmed for this shift." };
     const { world, ...noWorld } = receipt;
     expect(world).toBe("fixture-a");
-    for (const body of [noWorld, { ...receipt, date: "2026-12-10" }, { ...receipt, simVersion: 6 }, { rank: 1, profit: 9 }, null]) {
+    for (const body of [echo, { ...receipt, rank: 0 }, { ...receipt, rank: 1.5 }, { ...receipt, profit: null }, { ...receipt, error: "" },
+      noWorld, { ...receipt, date: "2026-12-10" }, { ...receipt, simVersion: 6 }, { rank: 1, profit: 9 }, null]) {
       expect(await submitFiling(contest, "Crew", memos, undefined, current, sender(reply(body)))).toEqual(unconfirmed);
     }
   });
@@ -79,6 +81,8 @@ describe("filing a shift", () => {
     expect(await submitFiling(contest, "Crew", memos, undefined, current, sender(reply({ error: "That shift is closed" }, 400))))
       .toEqual({ error: "That shift is closed" });
     expect(await submitFiling(contest, "Crew", memos, undefined, current, sender(reply({}, 500)))).toEqual({ error: "Could not file your shift." });
+    for (const error of ["", "  ", false, 0, {}])
+      expect(await submitFiling(contest, "Crew", memos, undefined, current, sender(reply({ error }, 400)))).toEqual({ error: "Could not file your shift." });
     expect(await submitFiling(contest, "Crew", memos, undefined, current, sender(reply({ ...receipt, error: "Too many submissions. Try again later." }, 429))))
       .toEqual({ error: "Too many submissions. Try again later." });
   });
@@ -87,6 +91,21 @@ describe("filing a shift", () => {
     const offline = vi.fn<typeof fetch>(async () => { throw new TypeError("offline"); });
     expect(await submitFiling(contest, "Crew", memos, undefined, current, offline)).toEqual({ error: "Network error. Try again." });
     expect(await submitFiling(contest, "Crew", memos, undefined, current, sender(new Response("<html>", { status: 200 })))).toEqual({ error: "Network error. Try again." });
+  });
+
+  it("tells the player to reload when an old server has no v3 route, without retrying", async () => {
+    const response = notFound(), send = sender(response);
+    expect(await submitFiling(contest, "Crew", memos, undefined, current, send))
+      .toEqual({ error: "This board can’t accept this version. Reload the game before playing again." });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toBe("/api/runs/v3");
+    expect(response.bodyUsed).toBe(false);
+  });
+
+  it("reports a closed shift, not the reload message, for a 404 that lands after the shift ended", async () => {
+    const send = sender(notFound());
+    expect(await submitFiling(contest, "Crew", memos, undefined, () => false, send)).toEqual({ error: "That shift is no longer open." });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("drops a reply that lands after the shift was restarted or exited", async () => {

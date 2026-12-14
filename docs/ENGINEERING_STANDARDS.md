@@ -7,8 +7,8 @@ Legend: **[shipped]** = true in the repo today. **[required]** = process rule, n
 ## 1. Shipped test baseline
 
 - **[shipped]** `pnpm test` = `vitest run` (`package.json`). It runs every `*.test.ts(x)` file under `lib/`, `components/` and `app/`. The M0 baseline recorded 10 files and 116 tests (see [BASELINE](BASELINE.md)); later M1 work adds files, so take counts from the run output.
-- **[shipped]** The API tests, `app/api/runs/route.test.ts` and `app/api/runs/handler.test.ts`, mock `lib/db`. Coverage includes the write guard (403 outside Vercel production), `simVersion` and memo-tick rules, 400 body and date errors, 409 and 429, the missing-secret and missing-IP 500s (both before any DB call), board visibility before and after close, and the UTC window.
-- **[shipped, separate]** `node --test supabase/tests/integration/run.mjs` uses a disposable Postgres cluster ([setup](../README.md#verify-a-change)). It checks migrations, RLS, grants and RPCs with plain and simulated platform defaults, not hosted grants or PostgREST. It applies all seven migrations in filename order, including `20261212000000_ip_rate_limit.sql` and `20261212040211_contest_boards.sql`. Checks `N1`–`N11` cover the contest store, grants, Depot parity, global identity and limits, rejected filings, concurrency (`N10a`–`N10e`) and loophole stats. `N7` characterizes the legacy v2 gap. Recorded result: 98/98 checks passed on PostgreSQL 17.12, local run by the lead. When adding a migration, update the suite's migration expectations.
+- **[shipped]** The API tests, `app/api/runs/route.test.ts`, `app/api/runs/v3/route.test.ts`, `app/api/runs/handler.test.ts` and `app/api/runs/handler.clean-city.test.ts`, mock `lib/db`. Coverage includes the write guard (403 outside Vercel production), `simVersion` and memo-tick rules, 400 body and date errors, 409 and 429, the missing-secret and missing-IP 500s (both before any DB call), board visibility before and after close, and the UTC window.
+- **[shipped, separate]** `node --test supabase/tests/integration/run.mjs` uses a disposable Postgres cluster ([setup](../README.md#verify-a-change)). It checks migrations, RLS, grants and RPCs with plain and simulated platform defaults, not hosted grants or PostgREST. It applies all seven migrations in filename order, including `20261212000000_ip_rate_limit.sql` and `20261212040211_contest_boards.sql`. Checks `N1`–`N14` cover the contest store, grants, Depot parity, global identity and limits, rejected filings, concurrency (`N10a`–`N10e`) and loophole stats. `N7` characterizes the legacy v2 gap. `N12`–`N13` use Clean City fixtures, and `N14` checks the retired legacy-writer state. The earlier 98/98 result on PostgreSQL 17.12 covered `N1`–`N11` only; no result is recorded here for `N1`–`N14`. When adding a migration, update the suite's migration expectations.
 - **[shipped]** `pnpm lint` = `eslint` (`eslint.config.mjs`). Type check: `pnpm exec tsc --noEmit --incremental false` (`tsconfig.json`).
 - **[shipped]** `pnpm build` = `next build`; `pnpm dev` = `next dev`.
 - **[shipped]** `pnpm balance` = `scripts/balance.ts`. A tuning script, not a gate.
@@ -17,7 +17,7 @@ Legend: **[shipped]** = true in the repo today. **[required]** = process rule, n
 
 ## 2. Definition of done (per change)
 
-- [ ] `pnpm test`, `pnpm lint`, `pnpm exec tsc --noEmit --incremental false`, `pnpm build` all pass. Report the actual result lines.
+- [ ] On a fresh tree, `pnpm exec next typegen` runs before `tsc`. `pnpm test`, `pnpm lint`, `pnpm exec tsc --noEmit --incremental false`, `pnpm build` all pass. Report the actual result lines.
 - [ ] New behavior has a test. A bug fix has a test that fails before the fix.
 - [ ] Local check: `pnpm dev`, then GET `http://localhost:<port>/` and GET `/api/runs?date=YYYY-MM-DD`. GET only.
 - [ ] SQL changes name the migration file, the grants changed, and the manual check run. SQL is not in CI.
@@ -28,8 +28,8 @@ Legend: **[shipped]** = true in the repo today. **[required]** = process rule, n
 
 Items marked [proposed] are not implemented. Add each as a test or fixture before the feature that needs it ships.
 
-- [ ] **UTC rollover** [partly met]: the handler derives today and yesterday from one clock reading (`utcWindow` in `app/api/runs/window.ts`). Mocked tests cover 23:59:59.999 and 00:00:00.000 UTC for filing and for the board. Still open: a browser test of a shift in `components/GameStage.tsx` that spans midnight.
-- [ ] **Version rejection** [shipped, mocked]: the client sends `simVersion` (`components/worlds/depot/filing.ts`). `POST` requires `simVersion` to be a number equal to the world's version (`SIM_VERSION` for the Depot), and the handler rejects anything else with 400 before the write guard, any DB call or any replay. `GET` accepts `simVersion` optionally and refuses a mismatch. Tests cover missing, older, newer, negative, string and null values. Not tested against a real database.
+- [ ] **UTC rollover** [partly met]: the handler derives today and yesterday from one clock reading (`utcWindow` in `lib/worlds/utc.ts`). Mocked tests cover 23:59:59.999 and 00:00:00.000 UTC for filing and for the board. Still open: a browser test of a shift in `components/GameStage.tsx` that spans midnight.
+- [ ] **Version rejection** [shipped, mocked]: the client sends `simVersion` (`components/worlds/depot/filing.ts`). `POST /api/runs/v3` requires `simVersion` to be a number equal to the world's version (`SIM_VERSION` for the Depot), and the handler rejects anything else with 400 before the write guard, any DB call or any replay. `GET` accepts `simVersion` optionally and refuses a mismatch. Tests cover missing, older, newer, negative, string and null values. Not tested against a real database.
 - [ ] **Last tick** [shipped, mocked]: memo ticks must be in `[0, SHIFT_TICKS)`. A memo at `SHIFT_TICKS - 1` is accepted and a memo at `SHIFT_TICKS` is rejected with 400 before any replay. Non-integer, negative and string ticks are rejected too.
 - [x] **Active policies** [mocked API and UI fixtures]: while the date is yesterday or later, no row carries memos. For older dates, each row carries only its final memo. API tests cover both sides of UTC close. `components/hud/Leaderboard.test.tsx` checks hidden, missing and revealed policies.
 - [ ] **Practice vs filed** [proposed]: only finished Ranked Daily shifts may submit. Classic, Practice and appeals must never call the submission endpoint. The server currently has no mode field. Label the first submission “first filed”, not “first attempt”.
@@ -73,18 +73,18 @@ for (const fn of [runShift, neighbours]) {
 
 Flow: **local → reviewed `dev` → `main`**.
 
-- [ ] **Write guard before the first `dev` push** [required]: `POST /api/runs` refuses valid submissions with 403 unless `VERCEL=1` and `VERCEL_ENV=production`. The handler and `dbWrite()` both check `lib/writeGuard.ts`. Mocked tests cover refusal before client creation and after a read has cached a client. Verify deployment settings separately. Never emulate production against a shared database.
+- [ ] **Write guard before the first `dev` push** [required]: `POST /api/runs/v3` refuses valid submissions with 403 unless `VERCEL=1` and `VERCEL_ENV=production`. The handler and `dbWrite()` both check `lib/writeGuard.ts`. Mocked tests cover refusal before client creation and after a read has cached a client. Verify deployment settings separately. Never emulate production against a shared database.
 - [ ] Review: a separate reviewer agent reads the diff. Use a security-auditor pass for `app/api/`, `supabase/`, rate limiting, and env handling.
 - [ ] Shared database and Vercel previews count as production. No test POST, seed data or inserts against them.
 - [ ] **No release including Vercel previews without explicit approval.** Any push that triggers a deploy also needs explicit approval, even a small one.
 - [ ] Migrations: additive changes first, then deploy code that uses them, then a separate later lockdown. Verify the target history: `20261212000000_ip_rate_limit.sql` requires the previous read lockdown, which in turn requires the service-role read route to be live. `20261212040211_contest_boards.sql` requires `20261212000000_ip_rate_limit.sql` first (its functions read `runs.ip_hash`) and must not run before it. Applying either to a hosted database requires explicit approval.
-- [ ] Env readiness before deploy: every variable the code reads is set in the target. `RATE_LIMIT_SECRET` is required to file in production (`requestIpHash` in `app/api/runs/handler.ts`). Confirm names only; never print values.
+- [ ] Env readiness before deploy: every variable the code reads is set in the target. `RATE_LIMIT_SECRET` is required to file in production (`requestIpHash` in `app/api/runs/filing-core.ts`). Confirm names only; never print values.
 - [ ] Post-deploy checks are GET only.
 - [ ] Applying a migration to a real database needs explicit approval.
 
 ## 5. Parallel agent work
 
-- Maximum 2–4 agents at once. Shared contracts first: `lib/sim/types.ts`, the request and response shape in `app/api/runs/handler.ts`, and migration SQL. One owner writes them before anyone else edits.
+- Maximum 2–4 agents at once. Shared contracts first: `lib/sim/types.ts`, the request and response shape in `app/api/runs/filing-core.ts`, and migration SQL. One owner writes them before anyone else edits.
 - Each agent owns disjoint files. Two agents never edit the same file.
 - Serialize full builds in a shared checkout. Isolate concurrent builds in separate worktrees. The lead verifies the integrated branch.
 - Coding work goes to Devin through the `devin` subagent by default. Subagents cannot start subagents.
@@ -109,3 +109,5 @@ Flow: **local → reviewed `dev` → `main`**.
 - Define retention for hashed IP buckets before keeping long-term history. The rate limit looks back 10 minutes; the current migration does not expire the hashes.
 - SQL tests are not part of `pnpm test`. The repo has no CI workflow directory, so nothing runs the SQL suite automatically. Simulated platform defaults leave broader service-role grants than plain Postgres; check effective privileges separately on the target.
 - See [ROADMAP](ROADMAP.md) M2 for integrated checks. If a tab hides while Web Audio is resuming, the context may remain active silently; cues are still gated.
+- **City filing gate.** `CLEAN_CITY_FILING_OPEN` (`lib/worlds/catalog.ts`) is `false` until release. While it is `false`, the server refuses City filings with 403 and the City nickname form stays hidden (`components/worlds/clean-city/shift/CityFiling.tsx`). Before release, confirm the flag is `false`, the server honours it, and the form is hidden.
+- **Filing path.** City filing uses `POST /api/runs/v3`, the same route as the Depot. `POST /api/runs` returns 400 and files nothing (see [RELEASE_CHECKLIST](RELEASE_CHECKLIST.md)).

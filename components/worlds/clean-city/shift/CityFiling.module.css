@@ -1,0 +1,78 @@
+/* Filing a finished shift, in the City board's palette. Two classes deep, so the shift's element resets never win. */
+.filing {
+  --city-cream: #f7f6f2;
+  --city-paper: #fbfaf7;
+  --city-ink: #17171b;
+  --city-muted: #5b5a60;
+  --city-rule: #d8d4c8;
+  --city-teal: #2e6b66;
+  --city-loss: #9b3a2c;
+  --city-mono: var(--font-geist-mono, ui-monospace), ui-monospace, monospace;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: clamp(12px, 2.4vw, 20px);
+  color: var(--city-ink);
+  background: var(--city-cream);
+  border: 1px solid var(--city-rule);
+  border-radius: 6px;
+  font: 400 clamp(0.875rem, 0.82rem + 0.25vw, 0.975rem)/1.45 var(--font-geist-sans, system-ui), system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.filing *, .filing *::before, .filing *::after { box-sizing: border-box; }
+
+.filing .header {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px;
+  padding-bottom: 12px; border-bottom: 1px solid var(--city-rule);
+}
+.filing .title {
+  margin: 0; font: 400 clamp(1.5rem, 1.15rem + 1.6vw, 2.25rem)/1.05 var(--font-display, Georgia), Georgia, serif;
+  letter-spacing: -0.02em;
+}
+.filing .date, .filing .label {
+  font: 500 clamp(0.6875rem, 0.66rem + 0.12vw, 0.75rem)/1.4 var(--city-mono);
+  text-transform: uppercase; letter-spacing: 0.06em; color: var(--city-muted);
+}
+
+.filing .result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 14px 0 0; }
+.filing .label { flex-basis: 100%; }
+.filing .score { font: 600 clamp(1.75rem, 1.5rem + 1vw, 2.25rem)/1.1 var(--city-mono); letter-spacing: -0.05em; color: var(--city-teal); }
+
+.filing .form { display: grid; gap: 12px; margin-top: 12px; }
+.filing .disclosure { max-width: 52ch; margin: 0; color: var(--city-muted); }
+.filing .fields { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.filing .fieldLabel { font-weight: 560; letter-spacing: -0.01em; }
+.filing .input {
+  width: 100%; max-width: 22rem; min-height: 44px; padding: 0 12px;
+  border: 1px solid var(--city-muted); border-radius: 6px; background: var(--city-paper); color: var(--city-ink);
+  font: 500 1rem/1.2 var(--city-mono); letter-spacing: -0.02em;
+}
+.filing .input:read-only { background: var(--city-cream); }
+.filing .input:disabled { color: var(--city-muted); background: var(--city-cream); border-color: var(--city-rule); }
+.filing .hint { margin: 0; color: var(--city-muted); font-size: 0.8125rem; }
+
+.filing .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.filing .primary, .filing .secondary {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: 0 18px; border: 1px solid var(--city-ink); border-radius: 999px;
+  font: inherit; font-weight: 560; white-space: nowrap; cursor: pointer;
+}
+.filing .primary { background: var(--city-ink); color: #fff; }
+.filing .primary:hover:not(:disabled) { background: #363638; }
+.filing .secondary { background: transparent; color: var(--city-ink); }
+.filing .secondary:hover:not(:disabled) { background: #ecebe4; }
+.filing :is(.primary, .secondary):disabled { border-color: var(--city-rule); background: #ecebe4; color: var(--city-muted); cursor: not-allowed; }
+.filing :is(.primary, .secondary, .input):focus-visible { outline: 2px solid var(--city-teal); outline-offset: 2px; }
+.filing > .secondary { margin-top: 12px; }
+
+.filing .status { min-height: 1.45em; max-width: 52ch; margin: 12px 0 0; }
+.filing .status:empty { min-height: 0; margin: 0; }
+.filing .status[data-tone="filed"] { color: var(--city-teal); font-weight: 560; }
+.filing .status[data-tone="error"] { color: var(--city-loss); font-weight: 560; }
+.filing .status:is([data-tone="pending"], [data-tone="skipped"]) { color: var(--city-muted); }
+
+/* Narrow phones: the buttons take the full width rather than wrap their labels. */
+@media (max-width: 359px) {
+  .filing .actions > * { flex: 1 1 100%; }
+}

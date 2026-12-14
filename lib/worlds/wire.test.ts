@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GET, POST } from "../../app/api/runs/route";
+import { GET } from "../../app/api/runs/route";
+import { POST } from "../../app/api/runs/v3/route";
 import { parseDepotRow } from "../../components/hud/Leaderboard";
 import { dailySeed, runShift } from "../sim";
 import { DEFAULT_INCENTIVES, SIM_VERSION } from "../sim/types";
@@ -120,10 +121,10 @@ describe("GET /api/runs against the client", () => {
   });
 });
 
-describe("POST /api/runs from the client's contest fields", () => {
-  const headers = { "x-vercel-forwarded-for": "203.0.113.7" };
+describe("POST /api/runs/v3 from the client's contest fields", () => {
+  const headers = { "content-type": "application/json", "x-vercel-forwarded-for": "203.0.113.7" };
   const send = (body: object) =>
-    POST(new Request("http://localhost/api/runs", { method: "POST", headers, body: JSON.stringify(body) }));
+    POST(new Request("http://localhost/api/runs/v3", { method: "POST", headers, body: JSON.stringify(body) }));
   const valid = { world: "depot", scenario: "daily", simVersion: SIM_VERSION, date: open, nickname: "A_B", memos: [memo] };
   const receipt = { rank: 2, lowerRuns: 3, totalRuns: 4, firstAttempt: true };
   function allowFiling() {

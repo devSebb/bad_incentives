@@ -25,7 +25,6 @@ export function Hero({ onBegin, stage, worldSelector }: { onBegin?: () => void; 
     <header className="bi-mast">
       <div className="bi-brand"><FleetMark /><span>Goal Diggers</span></div>
       {worldSelector}
-      <div className="bi-mast-status bi-mono"><i /> Fleet online</div>
     </header>
     <div className="bi-hero-overlay"><div className="bi-hero-copy">
       <p className="bi-mono bi-eyebrow"><span aria-hidden="true" className="bi-rule" /> A game about bad incentives</p>

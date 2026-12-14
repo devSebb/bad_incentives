@@ -1257,4 +1257,241 @@ function suite(mode) {
       await denied(query(`set role ${role};\nselect * from public.contest_loophole_stats;`), '42501');
     }
   });
+
+  // M4 rehearsal (Clean City). These fixtures file ('clean-city', 'daily') at sim_version 3 with its opening memo,
+  // next to Depot daily, also at version 3: only world_id and the store tell them apart. February days 21-23 and the N12-N14 names, players and IPs are used nowhere else.
+  const cleanMemos = [{ tick: 0, incentives: { clearance: 4, disposal: 0, handoffFine: 0, energyFine: 0 } }];
+  const city3 = (day, nickname, player_hash, extra = {}) =>
+    city(day, nickname, player_hash, { sim_version: 3, memos: cleanMemos, ...extra });
+  const depot3 = (day, nickname, player_hash, extra = {}) => depot(day, nickname, player_hash, { sim_version: 3, ...extra });
+
+  check('N12 clean-city/daily sim_version=3 vs depot/daily v3: scoped firsts, top, shame, firstTry, receipts, no cross-world rows', async () => {
+    // contest_boards:146-170 filters the whole contest key before DISTINCT ON; Depot daily delegates to board_rows.
+    // The same six names and players in both worlds, with scores that rank them differently in each.
+    const rows = (make, fixture) => fixture.map(([nickname, profit, robot_credits, first_attempt]) =>
+      make(21, nickname, nickname.toLowerCase(), { profit, robot_credits, first_attempt }));
+    const clean = await cseed(rows(city3, [['N12-A', 300, 0, true], ['N12-B', 200, 0, false], ['N12-C', -10, 40, true],
+      ['N12-D', -20, 90, true], ['N12-E', 100, 0, true], ['n12-a', 350, 0, false]]));
+    const depotDaily = await seed(rows(depot3, [['N12-A', 50, 0, true], ['N12-B', 400, 0, true], ['N12-C', 500, 0, false],
+      ['N12-D', -5, 10, true], ['N12-E', -30, 70, false], ['n12-e', -40, 95, true]]));
+    // One row in each neighbouring key that would qualify for every board kind if it leaked.
+    const stray = { profit: -999, robot_credits: 999, first_attempt: true };
+    // Each world's neighbours on the same date are the older versions 1 and 2.
+    const [cleanV1, cleanV2] = await cseed([city(21, 'N12-CV1', 'n12-cv1', { ...stray, sim_version: 1 }),
+      city(21, 'N12-CV2', 'n12-cv2', { ...stray, sim_version: 2 })]);
+    const [depotV1, depotV2] = await seed([depot(21, 'N12-V1', 'n12-v1', { ...stray, sim_version: 1 }),
+      depot(21, 'N12-V2', 'n12-v2', { ...stray, sim_version: 2 })]);
+
+    const ids = (seeded, indexes) => indexes.map((i) => seeded[i].id);
+    // Expected from the SQL: keep each name's best score (credits for shame, profit otherwise), then order by score.
+    // shame needs profit < 0 and firstTry needs first_attempt; a NULL board needs both and orders by profit.
+    for (const [kind, cleanOrder, depotOrder] of [['top', [5, 1, 4, 2, 3], [2, 1, 0, 3, 4]], ['shame', [3, 2], [5, 3]],
+      ['firstTry', [0, 4, 2, 3], [1, 0, 3, 5]], [null, [2, 3], [3, 5]]]) {
+      const contest = await cboard('clean-city', 'daily', 21, kind, 3);
+      const board3 = await legacyBoard(21, kind, 3);
+      assert.deepEqual(contest.map((r) => r.id), ids(clean, cleanOrder), `clean-city v3 ${kind}`);
+      assert.deepEqual(board3.map((r) => r.id), ids(depotDaily, depotOrder), `board_rows v3 ${kind}`);
+      assert.deepEqual(await cboard('depot', 'daily', 21, kind, 3), board3, `delegation ${kind}`);
+      for (const row of contest) {
+        assert.deepEqual(Object.keys(row), ['id', 'nickname', 'profit', 'robot_credits', 'loopholes', 'memos', 'created_at']);
+        assert.deepEqual(row.memos, cleanMemos, `clean-city memo ${kind}`);
+      }
+      for (const row of board3) assert.deepEqual(row.memos, [{ policy: 'last' }], `Depot memo ${kind}`);
+      // Each older version of each world, on the same date, holds only its own row.
+      for (const [version, cleanRow, depotRow] of [[1, cleanV1, depotV1], [2, cleanV2, depotV2]]) {
+        assert.deepEqual((await cboard('clean-city', 'daily', 21, kind, version)).map((r) => r.id), [cleanRow.id], `clean-city v${version} ${kind}`);
+        assert.deepEqual((await legacyBoard(21, kind, version)).map((r) => r.id), [depotRow.id], `board_rows v${version} ${kind}`);
+        assert.deepEqual((await cboard('depot', 'daily', 21, kind, version)).map((r) => r.id), [depotRow.id], `depot v${version} ${kind}`);
+      }
+    }
+
+    // contest_boards:103-141: a receipt counts and ranks one store and key, and first filed is per store and key.
+    // clean-city v3 holds 300, 200, -10, -20, 100 and 350 (N12-A twice); Depot v3 holds 50, 400, 500, -5, -30 and -40.
+    assert.deepEqual(await file3(city3(21, 'N12-F', 'n12-f', { profit: 250 })), { firstAttempt: true, rank: 2, totalRuns: 7, lowerRuns: 4 });
+    assert.deepEqual(await file3(depot3(21, 'N12-F', 'n12-f', { profit: 60 })), { firstAttempt: true, rank: 3, totalRuns: 7, lowerRuns: 4 });
+    // A better score in the other world moves neither rank, and a repeat is not first filed in its own store.
+    assert.deepEqual(await file3(depot3(21, 'N12-G', 'n12-g', { profit: 900 })), { firstAttempt: true, rank: 1, totalRuns: 8, lowerRuns: 7 });
+    assert.deepEqual(await file3(city3(21, 'N12-F', 'n12-f', { profit: 250 })), { firstAttempt: false, rank: 2, totalRuns: 8, lowerRuns: 4 });
+    assert.deepEqual(await file3(city3(21, 'N12-H', 'n12-h', { profit: 950 })), { firstAttempt: true, rank: 1, totalRuns: 9, lowerRuns: 8 });
+    assert.deepEqual(await file3(depot3(21, 'N12-F', 'n12-f', { profit: 60 })), { firstAttempt: false, rank: 4, totalRuns: 9, lowerRuns: 4 });
+
+    // The filed first flags reach only their own firstTry board.
+    assert.deepEqual((await cboard('clean-city', 'daily', 21, 'firstTry', 3)).map((r) => r.nickname),
+      ['N12-H', 'N12-A', 'N12-F', 'N12-E', 'N12-C', 'N12-D']);
+    assert.deepEqual((await legacyBoard(21, 'firstTry', 3)).map((r) => r.nickname),
+      ['N12-G', 'N12-B', 'N12-F', 'N12-A', 'N12-D', 'n12-e']);
+    const filed = `${onDate(21)} and player_hash = 'n12-f'`;
+    assert.deepEqual([await count(filed), await count(`${filed} and first_attempt`),
+      await ccount(filed), await ccount(`${filed} and first_attempt`)], [2, 1, 2, 1]);
+    // Nine rows in each scored key and the two stray versions beside them: no filing landed in the other world.
+    assert.deepEqual([await count(`${onDate(21)} and sim_version = 3`), await count(onDate(21))], [9, 11]);
+    assert.deepEqual([await ccount(inKey('clean-city', 'daily', 21, 3)), await ccount(onDate(21))], [9, 11]);
+
+    // The same player is first filed again under version 2, ranked and counted against that version's rows only.
+    for (const make of [city, depot]) {
+      assert.deepEqual(await file3(make(21, 'N12-F', 'n12-f', { sim_version: 2 })), { firstAttempt: true, rank: 1, totalRuns: 2, lowerRuns: 1 });
+    }
+    assert.deepEqual([await ccount(inKey('clean-city', 'daily', 21, 3)), await count(`${onDate(21)} and sim_version = 3`)], [9, 9]);
+  });
+
+  check('N13 global nickname and player/IP/anonymous limits, both directions, clean-city v3 vs depot v3, and across older versions', async () => {
+    // contest_boards:52-76,97-101: run_gate_v3 reads runs and contest_runs together, whatever the world or version.
+    const refused = async (run, code, limit, ipLimit) => {
+      const initial = await totals();
+      await denied(file3(run, limit, ipLimit), code, code === 'PT409' ? 'Claimed nickname' : 'Too many submissions');
+      assert.deepEqual(await totals(), initial, `${code} ${run.world_id} ${run.nickname}`);
+    };
+
+    // Nickname: one owner across worlds, case-insensitively; the owner keeps the tag in the other world.
+    await file3(city3(22, 'N13-Ada', 'n13-a'));
+    assert.deepEqual(await gate3('n13-ADA', 'n13-b', null), { conflicting_owner: 'n13-a', recent_count: 0, recent_ip_count: 0 });
+    await refused(depot3(22, 'n13-ADA', 'n13-b'), 'PT409');
+    await file3(depot3(22, 'N13-Bea', 'n13-c'));
+    assert.deepEqual(await gate3('n13-BEA', 'n13-d', null), { conflicting_owner: 'n13-c', recent_count: 0, recent_ip_count: 0 });
+    await refused(city3(22, 'n13-BEA', 'n13-d'), 'PT409');
+    assert.equal((await file3(depot3(22, 'n13-ada', 'n13-a'))).firstAttempt, true);
+    assert.equal((await file3(city3(22, 'N13-BEA', 'n13-c'))).firstAttempt, true);
+
+    // Player limit 2: one filing in each world fills it for both.
+    await file3(city3(22, 'N13-Lim', 'n13-lim'), 2);
+    await file3(depot3(22, 'N13-Lim', 'n13-lim'), 2);
+    assert.deepEqual(await gate3('N13-Lim', 'n13-lim', null), { conflicting_owner: null, recent_count: 2, recent_ip_count: 0 });
+    for (const make of [city3, depot3]) await refused(make(22, 'N13-Lim', 'n13-lim'), 'PT429', 2);
+
+    // IP limit 2: different players on one network bucket, one filing in each world. The player limit cannot trip.
+    const shared = (make, i) => make(22, `N13-IP${i}`, `n13-ip${i}`, { ip_hash: 'n13-shared' });
+    await file3(shared(city3, 0), 100, 2);
+    await file3(shared(depot3, 1), 100, 2);
+    assert.deepEqual(await gate3('N13-IP2', 'n13-ip2', 'n13-shared'), { conflicting_owner: null, recent_count: 0, recent_ip_count: 2 });
+    for (const make of [city3, depot3]) await refused(shared(make, 2), 'PT429', 100, 2);
+
+    // Anonymous filings share a bucket by case-insensitive name across worlds.
+    await file3(city3(22, 'N13-Zed', null), 1);
+    await refused(depot3(22, 'n13-zed', null), 'PT429', 1);
+    await file3(depot3(22, 'N13-Yan', null), 1);
+    await refused(city3(22, 'n13-YAN', null), 'PT429', 1);
+    assert.deepEqual([await count(onDate(22)), await ccount(onDate(22))], [5, 5]);
+
+    // Versions 1 and 2 share the same owners and buckets: they can neither take a tag nor add room under a limit.
+    for (const sim_version of [1, 2]) {
+      for (const make of [city, depot]) {
+        await refused(make(22, 'n13-ADA', 'n13-b', { sim_version }), 'PT409');
+        await refused(make(22, 'N13-Lim', 'n13-lim', { sim_version }), 'PT429', 2);
+        await refused(make(22, 'N13-IP2', 'n13-ip2', { sim_version, ip_hash: 'n13-shared' }), 'PT429', 100, 2);
+      }
+    }
+    // Filings stored under versions 2 and 1 fill the limit for version 3 in both worlds.
+    await file3(city(22, 'N13-Old', 'n13-old', { sim_version: 2 }), 2);
+    await file3(depot(22, 'N13-Old', 'n13-old', { sim_version: 1 }), 2);
+    for (const make of [city3, depot3]) await refused(make(22, 'N13-Old', 'n13-old'), 'PT429', 2);
+    assert.deepEqual([await count(onDate(22)), await ccount(onDate(22))], [6, 6]);
+  });
+
+  // ROADMAP M4 rollout step 3, rehearsed on this disposable database only. The fixture is not a migration.
+  // Keep this check last: afterwards no legacy writer works for service_role in this database.
+  const retireFixture = fileURLToPath(new URL('./fixtures/retire_legacy_writers.sql', import.meta.url));
+
+  check('N14 final retirement stage: service_role loses the four legacy writers; v3 and the Depot read path stay', async () => {
+    const legacyCalls = [
+      ['run_gate(text,text)', "select * from public.run_gate('Ada', null);"],
+      ['file_run(jsonb,int)', "select public.file_run('{}'::jsonb, 1);"],
+      ['run_gate_v2(text,text,text)', "select * from public.run_gate_v2('Ada', null, null);"],
+      ['file_run_v2(jsonb,int,int)', "select public.file_run_v2('{}'::jsonb, 1, 1);"],
+    ];
+    const v3Calls = [
+      ['file_run_v3', "select public.file_run_v3('{}'::jsonb, 1, 1);"],
+      ['run_gate_v3', "select * from public.run_gate_v3('Ada', null, null);"],
+      ['contest_board_rows', `select * from public.contest_board_rows('clean-city', 'daily', ${quote(cdate(23))}, 3, 'top');`],
+    ];
+    const kept = ['board_rows(date,int,text)', ...contestRpcs];
+    const name = (sig) => sig.slice(0, sig.indexOf('('));
+    // The refusal must come from the function's own ACL, not from a table it reads.
+    const refused = (prefix, fn, sql) => denied(query(prefix + sql), '42501', `permission denied for function ${fn}\n`);
+    // Roles holding EXECUTE in the stored ACL (pg_proc.proacl). A NULL (default) ACL yields '' and fails both expectations.
+    const grantees = (sig) => scalar(`select coalesce(string_agg(coalesce(g.rolname, 'PUBLIC'), ',' order by g.rolname), '')
+      from pg_proc p cross join lateral aclexplode(p.proacl) a left join pg_roles g on g.oid = a.grantee
+      where p.oid = ${quote(`public.${sig}`)}::regprocedure and a.privilege_type = 'EXECUTE';`);
+    const effective = (role, rel) => scalar(`select coalesce(string_agg(privilege_type, ',' order by privilege_type), '')
+      from pg_class, lateral aclexplode(acldefault('r', relowner)) where oid = ${quote(rel)}::regclass
+      and grantee = relowner and has_table_privilege(${quote(role)}, oid, privilege_type);`);
+    const tablePrivileges = async () => {
+      const found = {};
+      for (const rel of ['public.runs', 'public.contest_runs', 'public.contest_loophole_stats']) {
+        for (const role of ['anon', 'authenticated', 'service_role']) found[`${role} ${rel}`] = await effective(role, rel);
+      }
+      return found;
+    };
+    const definitions = `select p.oid::regprocedure::text || E'\\n' || pg_get_functiondef(p.oid) from pg_proc p
+      where p.pronamespace = 'public'::regnamespace order by 1;`;
+
+    // a. Before: all eight RPCs are service-only, and service_role can still call the legacy writers.
+    for (const sig of [...legacyCalls.map(([sig]) => sig), ...kept]) {
+      assert.equal(await executeAcl(sig), 'f|f|f|t|f', sig);
+      assert.equal(await grantees(sig), 'postgres,service_role', sig);
+    }
+    // The gates answer. '{}' gets past both filing gates and fails only on the NOT NULL columns of runs.
+    for (const [sig, sql] of legacyCalls) {
+      if (sig.startsWith('run_gate')) await query(service + sql);
+      else await denied(query(service + sql), '23502');
+    }
+    const [a, b] = await seed([depot3(23, 'N14-A', 'n14-a', { profit: 70 }), depot3(23, 'N14-B', 'n14-b', { profit: 90 })]);
+    const defined = await query(definitions), granted = await tablePrivileges();
+    for (const sig of ['run_gate(text,text)', 'file_run(jsonb,integer)', 'run_gate_v2(text,text,text)',
+      'file_run_v2(jsonb,integer,integer)']) assert.ok(defined.includes(`${sig}\n`), sig);
+
+    // b. Apply the rehearsal fixture, in one transaction like a migration.
+    await cluster.migrate(db, retireFixture);
+    note('REHEARSAL N14 applied fixtures/retire_legacy_writers.sql to the disposable database only; '
+      + 'it is not a migration and no hosted database is touched.');
+
+    // c. After: only the owner holds EXECUTE on a legacy writer; board_rows and the v3 RPCs are untouched.
+    for (const [sig] of legacyCalls) {
+      assert.equal(await executeAcl(sig), 'f|f|f|f|f', sig);
+      assert.equal(await grantees(sig), 'postgres', sig);
+    }
+    for (const sig of kept) {
+      assert.equal(await executeAcl(sig), 'f|f|f|t|f', sig);
+      assert.equal(await grantees(sig), 'postgres,service_role', sig);
+    }
+    // Nothing is dropped or redefined, and no table privilege moves.
+    assert.equal(await query(definitions), defined);
+    const after = await tablePrivileges();
+    assert.deepEqual(after, granted);
+
+    // d. service_role is refused on each legacy function, and a complete legacy filing writes nothing.
+    for (const [sig, sql] of legacyCalls) await refused(service, name(sig), sql);
+    const initial = await totals();
+    await denied(file(legacy(23, 'N14-Leg', 'n14-leg')), '42501', 'permission denied for function file_run_v2\n');
+    assert.deepEqual(await totals(), initial);
+
+    // e. API roles stay locked out of the legacy functions and of the three v3 RPCs.
+    for (const role of ['anon', 'authenticated']) {
+      for (const [fn, sql] of [...legacyCalls.map(([sig, sql]) => [name(sig), sql]), ...v3Calls]) {
+        await refused(`set role ${role};\n`, fn, sql);
+      }
+    }
+
+    // f. The v3 path and the Depot read path still serve service_role.
+    assert.deepEqual((await legacyBoard(23, 'top', 3)).map((r) => r.id), [b.id, a.id]);
+    assert.deepEqual(await file3(depot3(23, 'N14-Dep', 'n14-dep', { profit: 80 })), { firstAttempt: true, rank: 2, totalRuns: 3, lowerRuns: 1 });
+    assert.deepEqual(await file3(city3(23, 'N14-City', 'n14-city')), { firstAttempt: true, rank: 1, totalRuns: 1, lowerRuns: 0 });
+    assert.deepEqual(await gate3('n14-DEP', 'n14-x', null), { conflicting_owner: 'n14-dep', recent_count: 0, recent_ip_count: 0 });
+    assert.deepEqual(await gate3('n14-CITY', 'n14-x', null), { conflicting_owner: 'n14-city', recent_count: 0, recent_ip_count: 0 });
+    const rows = await legacyBoard(23, 'top', 3);
+    assert.deepEqual(rows.map((r) => r.nickname), ['N14-B', 'N14-Dep', 'N14-A']);
+    assert.deepEqual(await cboard('depot', 'daily', 23, 'top', 3), rows);
+    assert.deepEqual((await cboard('clean-city', 'daily', 23, 'top', 3)).map((r) => [r.nickname, r.memos]), [['N14-City', cleanMemos]]);
+    for (const version of [1, 2]) assert.deepEqual(await cboard('clean-city', 'daily', 23, 'top', version), [], `clean-city v${version}`);
+    assert.equal(await scalar(service + `select loophole, runs, sim_version from public.loophole_stats where ${onDate(23)};`), 'fixture|3|3');
+    assert.equal(await scalar(service + `select loophole, runs, sim_version from public.contest_loophole_stats where ${onDate(23)};`), 'fixture|1|3');
+
+    // Table privileges as N2 (contest store) and G4 (runs) left them.
+    for (const [rel, expected] of [['public.contest_runs', 'INSERT,SELECT'], ['public.contest_loophole_stats', 'SELECT']]) {
+      assert.equal(after[`service_role ${rel}`], expected, rel);
+      for (const role of ['anon', 'authenticated']) assert.equal(after[`${role} ${rel}`], '', `${role} on ${rel}`);
+    }
+    const runsPrivileges = after['service_role public.runs'].split(','), required = ['DELETE', 'INSERT', 'SELECT'];
+    if (mode === 'plain') assert.deepEqual(runsPrivileges, required);
+    else for (const p of required) assert.ok(runsPrivileges.includes(p), runsPrivileges.join(', '));
+  });
 }

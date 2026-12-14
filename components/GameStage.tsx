@@ -62,7 +62,8 @@ export default function GameStage({ renderLanding }: GameStageProps) {
   const [initialSim] = useState(() => createSim(1, "attract"));
   const simRef = useRef<SimState>(initialSim);
   useEffect(() => {
-    simRef.current = createSim(dailySeed(todayUTC()), "attract");
+    // Next can replay this effect on back navigation. Never reset a shift already in progress.
+    if (simRef.current.phase === "attract") simRef.current = createSim(dailySeed(todayUTC()), "attract");
   }, []);
   const [mode, setMode] = useState<"attract" | "game">("attract");
   const [run, setRun] = useState(0);
