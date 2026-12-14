@@ -243,9 +243,17 @@ describe("CityFiling while Clean City filing is closed", () => {
     expect(view.onFiled).not.toHaveBeenCalled();
   });
 
-  it("is closed in the real catalog", async () => {
-    const actual = await vi.importActual<Record<string, unknown>>("../../../../lib/worlds/catalog");
-    expect(actual.CLEAN_CITY_FILING_OPEN).toBe(false);
+});
+
+describe("CityFiling under the real catalog gate", () => {
+  it("offers the form exactly when the catalog opens filing, and sends nothing on its own", async () => {
+    const actual = await vi.importActual<typeof import("../../../../lib/worlds/catalog")>("../../../../lib/worlds/catalog");
+    expect(typeof actual.CLEAN_CITY_FILING_OPEN).toBe("boolean");
+    gate.open = actual.CLEAN_CITY_FILING_OPEN;
+    const view = mount();
+    expect(view.html().includes("File this shift")).toBe(actual.CLEAN_CITY_FILING_OPEN);
+    await view.settle();
+    expect(spies.submitFiling).not.toHaveBeenCalled();
   });
 });
 

@@ -25,6 +25,12 @@ import { retentionChecks } from './retention.mjs';
 const migrationDir = fileURLToPath(new URL('../../migrations/', import.meta.url));
 const service = 'set role service_role;\n';
 const quote = (s) => s === null ? 'NULL' : `'${String(s).replaceAll("'", "''")}'`;
+// The exact chain. A new, renamed or missing file fails the suite instead of being silently skipped or applied.
+// The first seven are the additive history that the legacy-writer checks need; the last one retires those writers.
+const HISTORY = ['20261211005121_runs.sql', '20261211010123_seed_bigint.sql', '20261211010502_explicit_grants.sql',
+  '20261211013906_harden_runs.sql', '20261211013907_lock_runs.sql', '20261212000000_ip_rate_limit.sql',
+  '20261212040211_contest_boards.sql'];
+const RETIREMENT = '20261214055147_retire_legacy_writers.sql';
 const range = (n, fn) => Array.from({ length: n }, (_, i) => fn(i));
 const date = (day) => `2031-01-${String(day).padStart(2, '0')}`;
 const notes = new Set();
@@ -338,7 +344,7 @@ esac\n`, { mode: 0o700 });
   });
 });
 
-let cluster, files;
+let cluster, files, historical, retirement;
 
 async function database(mode) {
   const db = await cluster.createDatabase();
@@ -350,7 +356,8 @@ async function database(mode) {
   return db;
 }
 
-async function apply(db, migrations = files) {
+// Defaults to the pre-retirement history: callers that want the retired state pass `files`.
+async function apply(db, migrations = historical) {
   for (const file of migrations) await cluster.migrate(db, file);
 }
 
@@ -359,6 +366,9 @@ describe('Leaderboard SQL', () => {
     files = (await readdir(migrationDir, { withFileTypes: true }))
       .filter((entry) => entry.isFile() && entry.name.endsWith('.sql'))
       .map((entry) => path.join(migrationDir, entry.name)).sort();
+    assert.deepEqual(files.map((file) => path.basename(file)), [...HISTORY, RETIREMENT]);
+    historical = files.slice(0, HISTORY.length);
+    retirement = files[HISTORY.length];
     cluster = await startCluster();
     watchdogs.set(cluster.root, cluster.watchdogPid);
   });
@@ -394,10 +404,11 @@ function suite(mode) {
     return records;
   }
 
-  check('M1 all seven migrations apply in filename order', async () => {
-    // The seventh and last is the additive contest_boards migration (M3 phase 1).
-    assert.equal(files.length, 7);
-    assert.ok(files.at(-1).endsWith('20261212040211_contest_boards.sql'), files.at(-1));
+  check('M1 the seven additive migrations apply in filename order; the eighth is the retirement, held for N14', async () => {
+    // This database holds the history only, so every check before N14 sees the legacy writers still granted.
+    assert.deepEqual(historical.map((file) => path.basename(file)), HISTORY);
+    assert.equal(path.basename(retirement), RETIREMENT);
+    assert.equal(files.length, HISTORY.length + 1);
     // seed_bigint:1; also exercised by the > int32 seed on every fixture.
     assert.equal(await scalar(`select format_type(atttypid, atttypmod) from pg_attribute
       where attrelid = 'public.runs'::regclass and attname = 'seed';`), 'bigint');
@@ -1108,7 +1119,8 @@ function suite(mode) {
       select 'triggers ' || count(*) from pg_trigger where tgrelid = 'public.runs'::regclass
     ) s order by line;`;
     const baseline = await database(mode);
-    await apply(baseline, files.slice(0, -1));
+    assert.ok(historical.at(-1).endsWith('_contest_boards.sql'), historical.at(-1));
+    await apply(baseline, historical.slice(0, -1));
     const before = await cluster.query(baseline, snapshot);
     for (const expected of ['function file_run_v2(jsonb,integer,integer)', 'index CREATE UNIQUE INDEX runs_first_attempt_idx',
       'column 15 ip_hash text', 'relation loophole_stats', 'policies 0', 'triggers 0']) assert.ok(before.includes(expected), expected);
@@ -1259,7 +1271,7 @@ function suite(mode) {
     }
   });
 
-  // M4 rehearsal (Clean City). These fixtures file ('clean-city', 'daily') at sim_version 3 with its opening memo,
+  // M4 (Clean City). These fixtures file ('clean-city', 'daily') at sim_version 3 with its opening memo,
   // next to Depot daily, also at version 3: only world_id and the store tell them apart. February days 21-23 and the N12-N14 names, players and IPs are used nowhere else.
   const cleanMemos = [{ tick: 0, incentives: { clearance: 4, disposal: 0, handoffFine: 0, energyFine: 0 } }];
   const city3 = (day, nickname, player_hash, extra = {}) =>
@@ -1391,9 +1403,22 @@ function suite(mode) {
   // Retention and installer guards (P1–P7) use fresh databases of the same mode.
   retentionChecks({ check, denied, apply, database: () => database(mode), getCluster: () => cluster });
 
-  // ROADMAP M4 rollout step 3, rehearsed on this disposable database only. The fixture is not a migration.
-  // Keep this check last: afterwards no legacy writer works for service_role in this database.
-  const retireFixture = fileURLToPath(new URL('./fixtures/retire_legacy_writers.sql', import.meta.url));
+  // The retirement migration itself, on this disposable database only.
+  // Keep N14 after every legacy-writer check: afterwards no legacy writer works for service_role in this database.
+  const legacyWriters = ['run_gate', 'file_run', 'run_gate_v2', 'file_run_v2'];
+  // Every stored privilege in the database's public surface, one object per line.
+  const aclSnapshot = `select line from (
+      select 'function ' || p.proname || ' ' || pg_get_function_identity_arguments(p.oid) || ' ' || coalesce(p.proacl::text, 'default') as line
+        from pg_proc p where p.pronamespace = 'public'::regnamespace
+      union all select 'relation ' || relname || ' ' || coalesce(relacl::text, 'default') || ' rls=' || relrowsecurity
+          || ' ' || coalesce(reloptions::text, '') from pg_class where relnamespace = 'public'::regnamespace
+      union all select 'column ' || c.relname || '.' || a.attname || ' ' || a.attacl::text from pg_attribute a
+        join pg_class c on c.oid = a.attrelid where c.relnamespace = 'public'::regnamespace and a.attacl is not null
+      union all select 'schema ' || coalesce(nspacl::text, 'default') from pg_namespace where nspname = 'public'
+      union all select 'default ' || defaclobjtype::text || ' ' || defaclacl::text from pg_default_acl
+    ) s order by line;`;
+  const notLegacy = (snapshot) => snapshot.split('\n')
+    .filter((line) => !legacyWriters.some((fn) => line.startsWith(`function ${fn} `)));
 
   check('N14 final retirement stage: service_role loses the four legacy writers; v3 and the Depot read path stay', async () => {
     const legacyCalls = [
@@ -1420,7 +1445,7 @@ function suite(mode) {
       and grantee = relowner and has_table_privilege(${quote(role)}, oid, privilege_type);`);
     const tablePrivileges = async () => {
       const found = {};
-      for (const rel of ['public.runs', 'public.contest_runs', 'public.contest_loophole_stats']) {
+      for (const rel of ['public.runs', 'public.loophole_stats', 'public.contest_runs', 'public.contest_loophole_stats']) {
         for (const role of ['anon', 'authenticated', 'service_role']) found[`${role} ${rel}`] = await effective(role, rel);
       }
       return found;
@@ -1439,14 +1464,12 @@ function suite(mode) {
       else await denied(query(service + sql), '23502');
     }
     const [a, b] = await seed([depot3(23, 'N14-A', 'n14-a', { profit: 70 }), depot3(23, 'N14-B', 'n14-b', { profit: 90 })]);
-    const defined = await query(definitions), granted = await tablePrivileges();
+    const defined = await query(definitions), granted = await tablePrivileges(), acls = await query(aclSnapshot);
     for (const sig of ['run_gate(text,text)', 'file_run(jsonb,integer)', 'run_gate_v2(text,text,text)',
       'file_run_v2(jsonb,integer,integer)']) assert.ok(defined.includes(`${sig}\n`), sig);
 
-    // b. Apply the rehearsal fixture, in one transaction like a migration.
-    await cluster.migrate(db, retireFixture);
-    note('REHEARSAL N14 applied fixtures/retire_legacy_writers.sql to the disposable database only; '
-      + 'it is not a migration and no hosted database is touched.');
+    // b. Apply the real retirement migration.
+    await cluster.migrate(db, retirement);
 
     // c. After: only the owner holds EXECUTE on a legacy writer; board_rows and the v3 RPCs are untouched.
     for (const [sig] of legacyCalls) {
@@ -1461,6 +1484,10 @@ function suite(mode) {
     assert.equal(await query(definitions), defined);
     const after = await tablePrivileges();
     assert.deepEqual(after, granted);
+    // Only the four legacy writers' ACLs move: no other function, relation, column, schema or default ACL does.
+    const retired = await query(aclSnapshot);
+    assert.notEqual(retired, acls);
+    assert.deepEqual(notLegacy(retired), notLegacy(acls));
 
     // d. service_role is refused on each legacy function, and a complete legacy filing writes nothing.
     for (const [sig, sql] of legacyCalls) await refused(service, name(sig), sql);
@@ -1470,8 +1497,12 @@ function suite(mode) {
 
     // e. API roles stay locked out of the legacy functions and of the three v3 RPCs.
     for (const role of ['anon', 'authenticated']) {
-      for (const [fn, sql] of [...legacyCalls.map(([sig, sql]) => [name(sig), sql]), ...v3Calls]) {
+      for (const [fn, sql] of [...legacyCalls.map(([sig, sql]) => [name(sig), sql]), ...v3Calls,
+        ['board_rows', `select * from public.board_rows(${quote(cdate(23))}, 3, 'top');`]]) {
         await refused(`set role ${role};\n`, fn, sql);
+      }
+      for (const rel of ['public.runs', 'public.loophole_stats', 'public.contest_runs', 'public.contest_loophole_stats']) {
+        await denied(query(`set role ${role};\nselect * from ${rel};`), '42501');
       }
     }
 
@@ -1489,13 +1520,32 @@ function suite(mode) {
     assert.equal(await scalar(service + `select loophole, runs, sim_version from public.loophole_stats where ${onDate(23)};`), 'fixture|3|3');
     assert.equal(await scalar(service + `select loophole, runs, sim_version from public.contest_loophole_stats where ${onDate(23)};`), 'fixture|1|3');
 
-    // Table privileges as N2 (contest store) and G4 (runs) left them.
+    // Table privileges as N2 (contest store), G4 (runs) and explicit_grants (the Depot view) left them.
     for (const [rel, expected] of [['public.contest_runs', 'INSERT,SELECT'], ['public.contest_loophole_stats', 'SELECT']]) {
       assert.equal(after[`service_role ${rel}`], expected, rel);
       for (const role of ['anon', 'authenticated']) assert.equal(after[`${role} ${rel}`], '', `${role} on ${rel}`);
     }
-    const runsPrivileges = after['service_role public.runs'].split(','), required = ['DELETE', 'INSERT', 'SELECT'];
-    if (mode === 'plain') assert.deepEqual(runsPrivileges, required);
-    else for (const p of required) assert.ok(runsPrivileges.includes(p), runsPrivileges.join(', '));
+    // Simulated platform defaults leave service_role broader grants on the two Depot objects (G4), never fewer.
+    for (const [rel, required] of [['public.runs', ['DELETE', 'INSERT', 'SELECT']], ['public.loophole_stats', ['SELECT']]]) {
+      const found = after[`service_role ${rel}`].split(',');
+      if (mode === 'plain') assert.deepEqual(found, required, rel);
+      else for (const p of required) assert.ok(found.includes(p), `${rel}: ${found}`);
+      for (const role of ['anon', 'authenticated']) assert.equal(after[`${role} ${rel}`], '', `${role} on ${rel}`);
+    }
+  });
+
+  check('N15 a fresh database migrated through all eight files ends with the same privileges as the N14 upgrade', async () => {
+    const fresh = await database(mode);
+    await apply(fresh, files);
+    assert.equal(await cluster.query(fresh, aclSnapshot), await query(aclSnapshot));
+    for (const sql of ["select * from public.run_gate('Ada', null);", "select public.file_run('{}'::jsonb, 1);",
+      "select * from public.run_gate_v2('Ada', null, null);", "select public.file_run_v2('{}'::jsonb, 1, 1);"]) {
+      await denied(cluster.query(fresh, service + sql), '42501');
+    }
+    for (const [world_id, nickname] of [['depot', 'N15-Dep'], ['clean-city', 'N15-City']]) {
+      const run = entry(world_id, 'daily', 24, nickname, nickname.toLowerCase(), { sim_version: 3 });
+      assert.deepEqual(JSON.parse(await cluster.query(fresh, service + fileSqlV3(run))),
+        { firstAttempt: true, totalRuns: 1, lowerRuns: 0, rank: 1 }, world_id);
+    }
   });
 }

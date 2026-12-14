@@ -1,5 +1,5 @@
 -- Rehearsal fixture, not a migration. Never copy into supabase/migrations and never apply to a hosted database.
--- Applied only by run.mjs on the disposable cluster, after every other check.
+-- Historical. No longer applied by run.mjs: N14 applies the real migration 20261214055147_retire_legacy_writers.sql on the disposable cluster.
 
 revoke execute on function
   public.run_gate(text, text),

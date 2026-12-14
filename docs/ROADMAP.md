@@ -5,10 +5,10 @@ Milestones are ordered, not dated. A milestone is done when its acceptance gates
 | ID | Milestone | Status |
 | --- | --- | --- |
 | M0 | Documentation baseline | Complete, reviewed 2026-12-11 |
-| M1 | Leaderboard safety and reliability | Local implementation reviewed; hosted setup and post-deploy checks pending |
-| M2 | Depot v3: conditions, forecast, appeals | Verified locally (`SIM_VERSION` 3); not released |
-| M3 | World selector and routes | Built, not released. Depot at `/`; Clean City at `/clean-city`, with City filing closed by `CLEAN_CITY_FILING_OPEN` |
-| M4 | Clean City | Built; City filing closed until release; not released |
+| M1 | Leaderboard safety and reliability | Local implementation reviewed; in guest-launch stage 1, GET checks passed (2026-12-14 UTC). No IP gate in the guest launch |
+| M2 | Depot v3: conditions, forecast, appeals | Verified locally (`SIM_VERSION` 3); deployed in guest-launch stage 1 (2026-12-14 UTC) |
+| M3 | World selector and routes | Stage 1 deployed. Depot at `/`; Clean City board at `/clean-city`; City filing closed by `CLEAN_CITY_FILING_OPEN` |
+| M4 | Clean City | Read-only board deployed in stage 1; City filing closed until stage 2 |
 | M5 | Progression | Proposed; deferred, not in this release |
 | M6 | Accounts | Proposed; deferred, not in this release |
 | M7 | Social | Proposed; deferred, not in this release |
@@ -29,7 +29,7 @@ Gates: these docs, [BASELINE](BASELINE.md), [ARCHITECTURE](ARCHITECTURE.md) and 
 
 ## M1: Leaderboard safety and reliability (local implementation reviewed)
 
-**Release prerequisites.** The M1 filing path, as reviewed, calls `run_gate_v2` and `file_run_v2`, which exist only in the pending migration `20261212000000_ip_rate_limit.sql`. The IP limit is not shipped on `main`. Superseded by M3: the current code calls `run_gate_v3` and `file_run_v3` (`20261212040211_contest_boards.sql`), not the v2 RPCs. The v2 functions remain defined in `20261212000000_ip_rate_limit.sql`. See M3 for the prerequisites that now apply. Superseded for the guest launch: there is no IP gate and no `RATE_LIMIT_SECRET`. The write guard (`VERCEL=1` and `VERCEL_ENV=production`) still applies.
+**Release prerequisites.** The M1 filing path, as reviewed, calls `run_gate_v2` and `file_run_v2`, which were defined in migration `20261212000000_ip_rate_limit.sql` (applied on production in stage 1). The IP limit is not shipped on `main`. Superseded by M3: the current code calls `run_gate_v3` and `file_run_v3` (`20261212040211_contest_boards.sql`), not the v2 RPCs. The v2 functions remain defined in `20261212000000_ip_rate_limit.sql`. See M3 for the prerequisites that now apply. Superseded for the guest launch: there is no IP gate and no `RATE_LIMIT_SECRET`. The write guard (`VERCEL=1` and `VERCEL_ENV=production`) still applies.
 
 Required, in this order:
 
@@ -58,9 +58,9 @@ Example: a submission with `simVersion` 1 is refused and files nothing. A board 
 
 Non-goals: no rule changes and no accounts.
 
-## M2: Depot v3: conditions, forecast, appeals (local implementation, not released)
+## M2: Depot v3: conditions, forecast, appeals (deployed in guest-launch stage 1)
 
-**Status.** Verified on local `dev`, not deployed or merged. Independent review approved with a minor audio lifecycle caveat; security review found no ranked replay blockers. `pnpm test` passed 380 tests in 24 files. Lint, type checking and the production build passed.
+**Status.** Verified on local `dev`. Deployed in guest-launch stage 1 (`main` `56a3582`, 2026-12-14 UTC; see [RECOVERY](RECOVERY.md)). Independent review approved with a minor audio lifecycle caveat; security review found no ranked replay blockers. `pnpm test` passed 380 tests in 24 files. Lint, type checking and the production build passed.
 
 What is built:
 
@@ -89,9 +89,9 @@ M2 adds no migration and no environment variable.
 
 Non-goals: no new worlds.
 
-## M3: World selector and routes (built, not released)
+## M3: World selector and routes (stage 1 deployed)
 
-**Status.** Built on `release/guest-launch`; not deployed. `RELEASED_WORLDS` contains the Depot and Clean City (`lib/worlds/catalog.ts`). `/clean-city` serves the Clean City board. City filing is closed by `CLEAN_CITY_FILING_OPEN` (`lib/worlds/catalog.ts`), which is `false` until release. While it is `false`, the server refuses City filings with 403.
+**Status.** Built on `release/guest-launch` and deployed in stage 1 (`main` `56a3582`, 2026-12-14 UTC). `RELEASED_WORLDS` contains the Depot and Clean City (`lib/worlds/catalog.ts`). `/clean-city` serves the Clean City board. City filing is closed by `CLEAN_CITY_FILING_OPEN` (`lib/worlds/catalog.ts`), which is `false` in this build. While it is `false`, the server refuses City filings with 403.
 
 What is built:
 
@@ -104,7 +104,7 @@ What is built:
 - **Casebook.** `lib/worlds/casebook.ts` writes new Depot discoveries to `gd.casebook.depot`. Pre-M3 `gd.casebook` data is read through and never written (`components/hud/casebook.ts`).
 - **Storage.** Migration `20261212040211_contest_boards.sql` adds `public.contest_runs`, `contest_loophole_stats` and `run_gate_v3`, `file_run_v3`, `contest_board_rows`. Depot daily stays in `runs`. See [ARCHITECTURE](ARCHITECTURE.md#api-and-storage).
 
-**Release prerequisites (in addition to M1's).** `20261212040211_contest_boards.sql` is additive and depends on `20261212000000_ip_rate_limit.sql`, which adds `runs.ip_hash`. `run_gate_v3` reads that column, so both migrations must be applied, in order, before the filing path can run. The repo has seven migrations. The M1 readiness check (2026-12-11) found history through `20261211013907`; that check was not repeated for M3. Applying either migration needs separate approval.
+**Release prerequisites (in addition to M1's).** `20261212040211_contest_boards.sql` is additive and depends on `20261212000000_ip_rate_limit.sql`, which adds `runs.ip_hash`. `run_gate_v3` reads that column, so both migrations must be applied, in order, before the filing path can run. Both are applied on production (stage 1, see [RECOVERY](RECOVERY.md)). The repo has eight migration files. The eighth, `20261214055147_retire_legacy_writers.sql`, is not applied and not approved. The M1 readiness check (2026-12-11) found history through `20261211013907`; that is historical.
 
 Gates:
 
@@ -115,9 +115,9 @@ Gates:
 
 Verify with a second test fixture, including rapid switching and stale board responses. The first public switch to `/clean-city` comes in M4.
 
-**Verification status.** Built; not released.
+**Verification status.** Stage 1 GET checks passed on production (2026-12-14 UTC). The local results below were recorded before deployment.
 
-- Recorded earlier on `dev`: SQL suite `supabase/tests/integration/run.mjs`, checks N1–N11 including concurrency (N10a–e): 98/98 passed on PostgreSQL 17.12, local run by the lead. No result is recorded for N12–N14 on this branch.
+- Recorded earlier on `dev`: SQL suite `supabase/tests/integration/run.mjs`, checks N1–N11 including concurrency (N10a–e): 98/98 passed on PostgreSQL 17.12, local run by the lead.
 - `pnpm test`: 798/798 in 37 files. Lint, TypeScript and production build passed. The exhaustive incident replay test exceeded 5 seconds twice; its timeout is now 30 seconds with unchanged assertions. Independent review approved the fixes; security review found no blockers.
 - Chromium: the mounted two-world fixture passed with four requests and four matched mount/unmount pairs. Late loaders and responses did not replace the selected rules or scores. On the local production build, a mocked UTC date switch A → B → A kept the newest board. The Depot title and instructions remained visible with scripts disabled at 320, 390, 768 and 1280 px. With scripts enabled, the board loaded and the forecast opened at 09:00.
 - The existing development server on 3123 timed out and held the dev lock. Local checks used `pnpm start` on 3199: `/` and board GETs succeeded, `/clean-city` returned 404 and its board request returned 400, both on `dev` before the Clean City route existed. No shared database writes, hosted checks or deployments.
@@ -128,7 +128,9 @@ Non-goals: no content for a second world.
 
 Prototype [Clean City](WORLDS.md#clean-city) with two wards, two sweepers, one cup and one bin. Players should spot the handoff and change its incentive without orders. Ship only when the complete landing, compact phone view, simulation and independent rankings work without changing Depot results.
 
-Built on this branch; not released. Clean City is listed in `RELEASED_WORLDS` on this branch and served at `/clean-city`. City filing is closed by `CLEAN_CITY_FILING_OPEN` (`lib/worlds/catalog.ts`), which stays `false` until release. Before City filing opens, complete the rollout sequence and checklist below. Each hosted step needs explicit approval. The operator steps are in [RELEASE_CHECKLIST](RELEASE_CHECKLIST.md).
+Stage 1 deployed: Clean City is listed in `RELEASED_WORLDS` and its read-only board is served at `/clean-city`. City filing is closed by `CLEAN_CITY_FILING_OPEN` (`lib/worlds/catalog.ts`), which is `false` until stage 2 is approved and deployed. Before City filing opens, complete the rollout sequence and checklist below. Each hosted step needs explicit approval. The operator steps are in [RELEASE_CHECKLIST](RELEASE_CHECKLIST.md).
+
+Status (2026-12-14 UTC): steps 1–3 and the GET checks passed in production. For step 4, the stage 1 fallback passed a local browser rehearsal against the isolated post-retirement stack; no hosted rollback was performed. All 120 disposable SQL tests passed, including N14 (upgrade) and N15 (fresh install). Steps 5 and 6 are not approved.
 
 Rollout order:
 
@@ -141,7 +143,7 @@ Rollout order:
 
 Checklist:
 
-- [ ] **Retire every legacy writer path** (step 5). N7 and N14 rehearse the before and after states on disposable Postgres only. Never apply the test fixture to a hosted database. Verify effective grants on the target after lockdown.
+- [ ] **Retire every legacy writer path** (step 5). N7 and N14 check the before and after states on disposable Postgres only. N14 applies the real retirement migration there, never to a hosted database. Verify effective grants on the target after lockdown.
 - [ ] **Keep global identity and limits.** Names are one identity across worlds (N6), and player limits count both stores (N10c). N10e covers the dormant IP limit and is not a guest-launch gate. N12–N13 already use Clean City fixtures; keep them when the scope changes.
 - [ ] **Confirm service-role grants.** `contest_runs` and `contest_loophole_stats` grant only to `service_role`. Check effective privileges on the target database, not only in the disposable suite.
 - [ ] **Add a per-world `SIM_VERSION` and board fixture.** Clean City's rules get their own version. Old and new readers are tested together, and a Clean City row never appears on the Depot board or the reverse.

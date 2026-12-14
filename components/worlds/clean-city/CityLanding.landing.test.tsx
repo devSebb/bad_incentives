@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLEAN_CITY } from "../../../lib/worlds/catalog";
 import { worldCasebookKey } from "../../../lib/worlds/casebook";
 import { citySeed, createCity, replayCity } from "../../../lib/worlds/clean-city/sim";
@@ -20,6 +20,17 @@ import { LOOKS } from "./street/actors/looks";
 
 const boardSpy = vi.hoisted(() => ({ calls: [] as ({ date?: string } | undefined)[] }));
 const mapSpy = vi.hoisted(() => ({ calls: [] as Parameters<typeof CityMap>[0][] }));
+/** `undefined` leaves the real catalog gate in force. */
+const gate = vi.hoisted(() => ({ open: undefined as boolean | undefined }));
+
+vi.mock("../../../lib/worlds/catalog", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../lib/worlds/catalog")>();
+  return { ...actual, get CLEAN_CITY_FILING_OPEN() { return gate.open ?? actual.CLEAN_CITY_FILING_OPEN; } };
+});
+afterEach(() => { gate.open = undefined; });
+
+const LOCAL_CAPTION = "Everyone plays the same streets each UTC day. Scores are local for now.";
+const PUBLIC_CAPTION = "Everyone plays the same streets each UTC day. Finish a shift to post your score with a nickname.";
 
 // The real map renders; the spy only records what the landing hands it.
 vi.mock("./street/CityMap", async importOriginal => {
@@ -123,8 +134,23 @@ describe("CityLanding server markup", () => {
     ]) expect(copy).not.toMatch(phrase);
   });
 
-  it("says plainly that City scores are not ranked yet", () => {
-    expect(text(render())).toContain("Everyone plays the same streets each UTC day. Scores are local for now.");
+  it("says plainly that City scores are not ranked while filing is closed", () => {
+    gate.open = false;
+    const copy = text(render());
+    expect(copy).toContain(LOCAL_CAPTION);
+    expect(copy).not.toContain(PUBLIC_CAPTION);
+  });
+
+  it("invites a nickname filing while filing is open", () => {
+    gate.open = true;
+    const copy = text(render());
+    expect(copy).toContain(PUBLIC_CAPTION);
+    expect(copy).not.toContain(LOCAL_CAPTION);
+  });
+
+  it("captions the board by the catalog's own gate", async () => {
+    const actual = await vi.importActual<typeof import("../../../lib/worlds/catalog")>("../../../lib/worlds/catalog");
+    expect(text(render())).toContain(actual.CLEAN_CITY_FILING_OPEN ? PUBLIC_CAPTION : LOCAL_CAPTION);
   });
 
   it("pairs each active sweeper's street portrait with its actual strengths and costs, in fleet order", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_INCENTIVES, SIM_VERSION } from "../sim/types";
-import { CLEAN_CITY, DEPOT, RELEASED_WORLDS, type WorldDefinition } from "./catalog";
+import { CLEAN_CITY, CLEAN_CITY_FILING_OPEN, DEPOT, RELEASED_WORLDS, type WorldDefinition } from "./catalog";
 import { cleanCityServerAdapter } from "./clean-city/server";
 import { SIM_VERSION as CITY_SIM_VERSION } from "./clean-city/types";
 import { depotServerAdapter } from "./depot/server";
@@ -143,12 +143,14 @@ describe("released registry", () => {
     expect(() => createServerRegistry([depotServerAdapter, legacyCity])).toThrow(/Invalid storage for world "clean-city"/);
   });
 
-  it("accepts filings for the Depot and refuses them for Clean City", () => {
+  it("accepts filings for the Depot, and for Clean City exactly when the catalog gate is open", () => {
     expect(RELEASED_SERVER_REGISTRY.acceptsFilings("depot")).toBe(true);
-    expect(RELEASED_SERVER_REGISTRY.acceptsFilings("clean-city")).toBe(false);
+    expect(RELEASED_SERVER_REGISTRY.acceptsFilings("clean-city")).toBe(CLEAN_CITY_FILING_OPEN);
     for (const id of ["Clean-City", "clean-city ", "cleancity", "", "fixture-city"]) expect(RELEASED_SERVER_REGISTRY.acceptsFilings(id)).toBe(false);
     expect(Object.isFrozen(RELEASED_SERVER_REGISTRY)).toBe(true);
     expect(releasedServerRegistry([depotServerAdapter, cleanCityServerAdapter]).acceptsFilings("clean-city")).toBe(false);
+    const opened = releasedServerRegistry([depotServerAdapter, cleanCityServerAdapter], RELEASED_WORLDS, [DEPOT.id, CLEAN_CITY.id]);
+    expect(opened.acceptsFilings("clean-city")).toBe(true);
   });
 
   it("requires an adapter for every released world", () => {

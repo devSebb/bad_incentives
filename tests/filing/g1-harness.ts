@@ -10,7 +10,9 @@ import { createClient } from "@supabase/supabase-js";
 import { filePost, readBoard, type FilingPorts } from "../../app/api/runs/filing-core";
 import { dailySeed, runShift } from "../../lib/sim";
 import { DEFAULT_INCENTIVES, MAX_NOTCH, type Memo } from "../../lib/sim/types";
-import { DEFAULT_POLICY } from "../../lib/worlds/clean-city/types";
+import { CLEAN_CITY_FILING_OPEN } from "../../lib/worlds/catalog";
+import { citySeed, replayCity } from "../../lib/worlds/clean-city/sim";
+import { DEFAULT_POLICY, SIM_VERSION as CITY_SIM_VERSION } from "../../lib/worlds/clean-city/types";
 import { RELEASED_SERVER_REGISTRY } from "../../lib/worlds/server";
 import { utcWindow } from "../../lib/worlds/utc";
 import { writesEnabled } from "../../lib/writeGuard";
@@ -19,8 +21,9 @@ import { guardedFetch, loadProductionHandlers, startServer, type Handlers } from
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
+/** The environment guard refuses filings outside Vercel production after the world gate passes. */
 export const GUARD_BODY = '{"error":"Leaderboard submissions are disabled in this environment."}';
-/** Clean City is registered in this release and takes no filings yet. */
+/** Clean City is registered in this release and takes no filings while `CLEAN_CITY_FILING_OPEN` is `false`. */
 export const CITY_BODY = '{"error":"Filing for this world is not open yet."}';
 // VERSION_ERROR.POST in lib/worlds/server.ts, which does not export it.
 export const VERSION_BODY = '{"error":"This shift was played on an older version of the game. Reload the page and play again."}';
@@ -185,7 +188,10 @@ export type Context = {
   print: (line: string) => void;
 };
 
-/** The seven live cases, in order. Creates two rows in `runs` on the stack behind `apiOrigin`. */
+/**
+ * The seven live cases, in order. Creates two rows in `runs` on the stack behind `apiOrigin`, and one in
+ * `contest_runs` while `CLEAN_CITY_FILING_OPEN` is `true`.
+ */
 export async function runCases({ apiOrigin, keys, production, now, print }: Context): Promise<CaseResult[]> {
   const run = newIdentity(now);
   const calls = { writeDb: 0, readDb: 0, requests: 0 };
@@ -243,6 +249,12 @@ export async function runCases({ apiOrigin, keys, production, now, print }: Cont
   const dayRuns = { shift_date: `eq.${run.date}`, sim_version: "eq.3" };
   const replay = runShift(dailySeed(run.date), run.memos);
   const profit = Math.round(replay.ledger.profit * 100) / 100;
+  const cityMemos = [{ tick: 0, incentives: { ...DEFAULT_POLICY } }];
+  const cityFiling = {
+    world: "clean-city", scenario: "daily", simVersion: CITY_SIM_VERSION, date: run.date, nickname: run.nickname, player: run.player,
+    memos: cityMemos,
+  };
+  const cityDay = { world_id: "eq.clean-city", scenario: "eq.daily", shift_date: `eq.${run.date}`, sim_version: `eq.${CITY_SIM_VERSION}` };
   let filedId: string | null = null;
 
   const results: CaseResult[] = [];
@@ -295,9 +307,14 @@ export async function runCases({ apiOrigin, keys, production, now, print }: Cont
       check.equal("writesEnabled on a synthetic preview", writesEnabled({ NODE_ENV: "test", VERCEL: "1", VERCEL_ENV: "preview" }), false);
       check.equal("writesEnabled on synthetic production", writesEnabled({ NODE_ENV: "test", VERCEL: "1", VERCEL_ENV: "production" }), true);
       const before = await rest.count("runs", { shift_date: `eq.${run.date}` });
+      const cityBefore = await rest.count("contest_runs", cityDay);
       const text = await answer(check, await post(toGuard, guard.filingUrl, depotFiling), 403);
       check.equal("body", text, GUARD_BODY);
       check.equal("rows in runs for the date", await rest.count("runs", { shift_date: `eq.${run.date}` }), before);
+      const cityText = await answer(check, await post(toGuard, guard.filingUrl, cityFiling), 403);
+      check.equal("City body", cityText, CLEAN_CITY_FILING_OPEN ? GUARD_BODY : CITY_BODY);
+      check.equal("rows in runs for the date after the City filing", await rest.count("runs", { shift_date: `eq.${run.date}` }), before);
+      check.equal("rows in contest_runs for the City contest", await rest.count("contest_runs", cityDay), cityBefore);
     });
 
     // A filing that would be accepted at /api/runs/v3, sent to the retired path: refused unread, nothing written.
@@ -423,10 +440,44 @@ export async function runCases({ apiOrigin, keys, production, now, print }: Cont
         check.equal("database clients opened and requests sent by the handler", calls, sent);
         check.equal(`rows in ${table}`, await rest.count(table, filters), before);
       });
-    await refusedBeforeTheDatabase("denied-city", "contest_runs", { world_id: "eq.clean-city", shift_date: `eq.${run.date}` }, {
-      world: "clean-city", scenario: "daily", simVersion: 3, date: run.date, nickname: run.nickname, player: run.player,
-      memos: [{ tick: 0, incentives: { ...DEFAULT_POLICY } }],
-    }, 403, CITY_BODY);
+    if (CLEAN_CITY_FILING_OPEN) {
+      // A valid City filing through the injected ports: one row in contest_runs, none in runs.
+      await runCase("city-filed", async check => {
+        const seed = citySeed(run.date);
+        const cityProfit = Math.round(replayCity(seed, cityMemos).score * 100) / 100;
+        const before = await rest.count("contest_runs", cityDay);
+        const depotBefore = await rest.count("runs", { shift_date: `eq.${run.date}` });
+        const sent = { ...calls };
+        const text = await answer(check, await post(toLocal, local.filingUrl, cityFiling), 200);
+        // One write client, and on it only run_gate_v3 and file_run_v3.
+        check.equal("database clients opened and requests sent by the filing", {
+          writeDb: calls.writeDb - sent.writeDb, readDb: calls.readDb - sent.readDb, requests: calls.requests - sent.requests,
+        }, { writeDb: 1, readDb: 0, requests: 2 });
+        if (check.status !== 200) return;
+        const receipt = JSON.parse(text) as Record<string, unknown>;
+        check.equal("contest", [receipt.world, receipt.date, receipt.scenario, receipt.simVersion], ["clean-city", run.date, "daily", CITY_SIM_VERSION]);
+        check.equal("profit", receipt.profit, cityProfit);
+        const receiptLeaks: [label: string, value: string][] = [...leaks, ["the decoy address", run.decoy]];
+        for (const [label, value] of receiptLeaks) check.ok(`the receipt contains ${label}`, !text.includes(value));
+
+        check.equal("rows in contest_runs for the City contest", await rest.count("contest_runs", cityDay), before + 1);
+        const mine = await rest.rows("contest_runs", { ...cityDay, nickname: `eq.${run.nickname}` });
+        check.equal("stored rows for the nickname", mine.length, 1);
+        const row = mine[0];
+        if (row) {
+          check.equal("row player_hash", row.player_hash, run.playerHash);
+          check.ok("row ip_hash is absent or not null", "ip_hash" in row && row.ip_hash === null);
+          check.equal("row profit", Number(row.profit), cityProfit);
+          check.equal("row seed", Number(row.seed), seed);
+          const raw = JSON.stringify(row);
+          check.ok("the stored row contains the client address", !raw.includes(run.ip));
+          check.ok("the stored row contains the decoy address", !raw.includes(run.decoy));
+        }
+        check.equal("rows in runs for the date", await rest.count("runs", { shift_date: `eq.${run.date}` }), depotBefore);
+      });
+    } else {
+      await refusedBeforeTheDatabase("denied-city", "contest_runs", { world_id: "eq.clean-city", shift_date: `eq.${run.date}` }, cityFiling, 403, CITY_BODY);
+    }
     await refusedBeforeTheDatabase("version-refused", "runs", { shift_date: `eq.${run.date}` }, { ...depotFiling, simVersion: 2 }, 400, VERSION_BODY);
   } finally {
     await Promise.all([local.close(), guard.close()]);
@@ -456,7 +507,7 @@ async function main(args: string[]): Promise<number> {
     console.log(`REFUSED ${error.message}`);
     return 2;
   }
-  console.log(`preflight passed: ${PROJECT} at ${API_ORIGIN}, seven migrations, loopback bindings`);
+  console.log(`preflight passed: ${PROJECT} at ${API_ORIGIN}, eight migrations, loopback bindings`);
   const results = await runCases({
     apiOrigin: API_ORIGIN, keys, production: await loadProductionHandlers(REPO), now: new Date(), print: line => console.log(line),
   });

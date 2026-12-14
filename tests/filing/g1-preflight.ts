@@ -12,7 +12,7 @@ export const MAIL_PORT = 57424;
 export const STACK_PORTS: readonly number[] = [API_PORT, DB_PORT, MAIL_PORT];
 export const API_ORIGIN = `http://127.0.0.1:${API_PORT}`;
 
-/** The stack's whole schema: migrations one to seven. The M6 account schema is not part of this check. */
+/** The stack's whole schema: migrations one to eight. The M6 account schema is not part of this check. */
 export const MIGRATIONS: readonly string[] = [
   "20261211005121_runs.sql",
   "20261211010123_seed_bigint.sql",
@@ -21,6 +21,7 @@ export const MIGRATIONS: readonly string[] = [
   "20261211013907_lock_runs.sql",
   "20261212000000_ip_rate_limit.sql",
   "20261212040211_contest_boards.sql",
+  "20261214055147_retire_legacy_writers.sql",
 ];
 export const FORBIDDEN_MIGRATION = "20261213200355_account_history.sql";
 
@@ -136,7 +137,7 @@ export function checkStackConfig(text: string): void {
 
 const sha256File = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
-/** Exactly the seven expected files, each byte-identical to the repository's file of the same name. */
+/** Exactly the eight expected files, each byte-identical to the repository's file of the same name. */
 export function checkMigrations(stackMigrations: string, repoMigrations: string): void {
   if (!existsSync(stackMigrations) || !lstatSync(stackMigrations).isDirectory()) refuse("The stack has no supabase/migrations directory");
   const found = readdirSync(stackMigrations).sort();

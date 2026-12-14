@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { filePost, type FilingPorts } from "../../app/api/runs/filing-core";
 import { DEFAULT_INCENTIVES } from "../../lib/sim/types";
+import { CLEAN_CITY_FILING_OPEN } from "../../lib/worlds/catalog";
 import { DEFAULT_POLICY } from "../../lib/worlds/clean-city/types";
 import { RELEASED_SERVER_REGISTRY } from "../../lib/worlds/server";
 import { utcWindow } from "../../lib/worlds/utc";
@@ -132,6 +133,8 @@ async function startStandIn(date: string, tamper: boolean) {
     seeded("Seeded High", 1_000_000, 10, true), seeded("seeded high", 999_999, 11, false),
     seeded("Seeded Low", -1_000_000, 500, true), seeded("Seeded Tie", -1_000_000, 400, true),
   ];
+  /** Every contest other than the Depot daily, as `file_run_v3` stores it: with its `world_id` and `scenario`. */
+  const contestRuns: Stand[] = [];
   const json = (response: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
     response.writeHead(status, { "content-type": "application/json", ...headers });
     response.end(body === undefined ? undefined : JSON.stringify(body));
@@ -153,15 +156,19 @@ async function startStandIn(date: string, tamper: boolean) {
       if (path === "rpc/run_gate_v3") return json(response, 200, { conflicting_owner: null, recent_count: 0 });
       if (path === "rpc/file_run_v3") {
         const filing = body.p_run as Stand & { world_id: string; scenario: string };
-        if (filing.world_id !== "depot" || filing.scenario !== "daily") return json(response, 400, { code: "PT400" });
-        const board = runs.filter(row => row.shift_date === filing.shift_date && row.sim_version === filing.sim_version);
+        const depot = filing.world_id === "depot" && filing.scenario === "daily";
+        const store = depot ? runs : contestRuns;
+        const board = store.filter(row => row.shift_date === filing.shift_date && row.sim_version === filing.sim_version
+          && (depot || (row.world_id === filing.world_id && row.scenario === filing.scenario)));
         const row: Stand = {
           ...filing, id: randomUUID(), created_at: stamp(), profit: filing.profit + (tamper ? 1 : 0),
           first_attempt: filing.player_hash !== null && !board.some(other => other.player_hash === filing.player_hash),
         };
-        delete row.world_id;
-        delete row.scenario;
-        runs.push(row);
+        if (depot) {
+          delete row.world_id;
+          delete row.scenario;
+        }
+        store.push(row);
         board.push(row);
         const own = filing.nickname.toLowerCase();
         return json(response, 200, {
@@ -178,7 +185,7 @@ async function startStandIn(date: string, tamper: boolean) {
         }));
       }
       if (path !== "runs" && path !== "contest_runs" && path !== "loophole_stats") return json(response, 404, { code: "PGRST205" });
-      let rows = path === "runs" ? [...runs] : [];
+      let rows = path === "runs" ? [...runs] : path === "contest_runs" ? [...contestRuns] : [];
       for (const [name, value] of url.searchParams) {
         if (["select", "order", "limit", "offset"].includes(name)) continue;
         if (!value.startsWith("eq.")) return json(response, 400, { code: "PGRST100" });
@@ -195,7 +202,7 @@ async function startStandIn(date: string, tamper: boolean) {
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", () => done()));
   return {
-    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, runs, requests,
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, runs, contestRuns, requests,
     close: () => new Promise<void>(done => {
       server.close(() => done());
       server.closeAllConnections();
@@ -370,7 +377,13 @@ async function main() {
     ["the account migration", { migrations: directory => writeFileSync(join(directory, FORBIDDEN_MIGRATION), "select 1;\n") }, /account_history/],
     ["a missing migration", { migrations: directory => unlinkSync(join(directory, MIGRATIONS[5])) }, /missing 20261212000000_ip_rate_limit\.sql/],
     ["a changed migration", { migrations: directory => appendFileSync(join(directory, MIGRATIONS[6]), "\n") }, /20261212040211_contest_boards\.sql differs/],
+    ["a missing retirement migration", { migrations: directory => unlinkSync(join(directory, MIGRATIONS[7])) }, /missing 20261214055147_retire_legacy_writers\.sql/],
+    ["a changed retirement migration", { migrations: directory => appendFileSync(join(directory, MIGRATIONS[7]), "\n") }, /20261214055147_retire_legacy_writers\.sql differs/],
   ];
+  await test("expects exactly eight migrations, ending with the legacy writer retirement", () => {
+    assert.equal(MIGRATIONS.length, 8);
+    assert.equal(MIGRATIONS[MIGRATIONS.length - 1], "20261214055147_retire_legacy_writers.sql");
+  });
   for (const [label, change, message] of stackRefusals) {
     await test(`refuses ${label}, before any command`, async () => {
       const exec = fakeExec();
@@ -624,8 +637,16 @@ async function main() {
     );
     const refusedByGuard = await file(depotFiling, ports(false));
     assert.deepEqual([refusedByGuard.status, await refusedByGuard.text(), asked.splice(0)], [403, GUARD_BODY, ["writesAllowed"]]);
-    const closedWorld = await file({ ...depotFiling, ...CITY_FILING }, ports(true));
-    assert.deepEqual([closedWorld.status, await closedWorld.text(), asked.splice(0)], [403, CITY_BODY, []]);
+    if (CLEAN_CITY_FILING_OPEN) {
+      // Open: the City passes the world check and meets the write guard, then reaches the write client.
+      const guardedCity = await file({ ...depotFiling, ...CITY_FILING }, ports(false));
+      assert.deepEqual([guardedCity.status, await guardedCity.text(), asked.splice(0)], [403, GUARD_BODY, ["writesAllowed"]]);
+      await assert.rejects(file({ ...depotFiling, ...CITY_FILING }, ports(true)), /synthetic: no client/);
+      assert.deepEqual(asked.splice(0), ["writesAllowed", "writeDb"]);
+    } else {
+      const closedWorld = await file({ ...depotFiling, ...CITY_FILING }, ports(true));
+      assert.deepEqual([closedWorld.status, await closedWorld.text(), asked.splice(0)], [403, CITY_BODY, []]);
+    }
     const oldVersion = await file({ ...depotFiling, simVersion: 2 }, ports(true));
     assert.deepEqual([oldVersion.status, await oldVersion.text(), asked.splice(0)], [400, VERSION_BODY, []]);
     // A valid filing with no forwarding header reaches the write client.
@@ -638,10 +659,10 @@ async function main() {
 
   console.log("# production route exports, real environment, real HTTP");
   const production = await loadProductionHandlers(REPO);
-  await test("the released registry knows the Depot and Clean City and takes filings for the Depot only", () => {
+  await test("the released registry knows the Depot and Clean City and takes City filings only while CLEAN_CITY_FILING_OPEN", () => {
     assert.deepEqual(RELEASED_SERVER_REGISTRY.worlds.map(world => world.id), ["depot", "clean-city"]);
     assert.equal(RELEASED_SERVER_REGISTRY.acceptsFilings("depot"), true);
-    assert.equal(RELEASED_SERVER_REGISTRY.acceptsFilings("clean-city"), false);
+    assert.equal(RELEASED_SERVER_REGISTRY.acceptsFilings("clean-city"), CLEAN_CITY_FILING_OPEN);
   });
   await test("the handler and route files export only their handlers: the ports are not reachable through them", async () => {
     assert.deepEqual(Object.keys(await import("../../app/api/runs/handler")).sort(), ["handleGet", "handlePost"]);
@@ -665,9 +686,10 @@ async function main() {
     const response = await toReal(`${real.url}?date=bad`);
     assert.deepEqual([response.status, await response.text()], [400, '{"error":"Bad date"}']);
   });
-  await test("a City filing gets the closed-world 403, and an old version gets 400", async () => {
+  await test("a City filing gets the closed-world 403 (the guard's 403 while open), and an old version gets 400", async () => {
     const city = await toReal(real.filingUrl, posted({ ...depotFiling, ...CITY_FILING }));
-    assert.deepEqual([city.status, await city.text()], [403, CITY_BODY]);
+    // Open, the City passes the world check, and outside Vercel the environment guard refuses it.
+    assert.deepEqual([city.status, await city.text()], [403, CLEAN_CITY_FILING_OPEN ? GUARD_BODY : CITY_BODY]);
     const old = await toReal(real.filingUrl, posted({ ...depotFiling, simVersion: 2 }));
     assert.deepEqual([old.status, await old.text()], [400, VERSION_BODY]);
     assert.deepEqual(real.errors, []);
@@ -743,14 +765,18 @@ async function main() {
         });
         const summary = results.map(result => `${result.failures.length > 0 ? "FAIL" : "PASS"} ${result.name} ${result.status}`);
         const transcript = `\n${lines.join("\n")}`;
+        // Open, the City filing is filed: one more gate and filing, stored in contest_runs only.
+        const cityFilings = CLEAN_CITY_FILING_OPEN ? 1 : 0;
         if (!tamper) {
           assert.deepEqual(summary, [
-            "PASS guard-denial 403", "PASS legacy-url-retired 400", "PASS happy-path 200", "PASS board-read 200", "PASS retry 200", "PASS denied-city 403", "PASS version-refused 400",
+            "PASS guard-denial 403", "PASS legacy-url-retired 400", "PASS happy-path 200", "PASS board-read 200", "PASS retry 200",
+            CLEAN_CITY_FILING_OPEN ? "PASS city-filed 200" : "PASS denied-city 403", "PASS version-refused 400",
           ], transcript);
           assert.equal(standIn.runs.length, 6, "two filings on top of four seeded rows");
+          assert.equal(standIn.contestRuns.length, cityFilings, "City filings in contest_runs");
           const gates = standIn.requests.filter(({ path }) => path === "rpc/run_gate_v3");
           const filings = standIn.requests.filter(({ path }) => path === "rpc/file_run_v3");
-          assert.deepEqual([gates.length, filings.length], [2, 2], "one gate and one filing for each of the two filings");
+          assert.deepEqual([gates.length, filings.length], [2 + cityFilings, 2 + cityFilings], "one gate and one filing for each filing");
           for (const { body } of gates) assert.ok("p_ip_hash" in body && body.p_ip_hash === null, "run_gate_v3 was sent a p_ip_hash other than null");
           for (const { body } of filings) {
             assert.equal(body.p_ip_limit, 40, "file_run_v3 was sent a p_ip_limit other than 40");
@@ -758,7 +784,9 @@ async function main() {
             assert.ok(filed !== undefined && "ip_hash" in filed && filed.ip_hash === null, "file_run_v3 was sent a p_run.ip_hash other than null");
           }
         } else {
-          assert.deepEqual(summary.filter(line => line.startsWith("FAIL")), ["FAIL happy-path 200", "FAIL board-read 200", "FAIL retry 200"], transcript);
+          assert.deepEqual(summary.filter(line => line.startsWith("FAIL")), [
+            "FAIL happy-path 200", "FAIL board-read 200", "FAIL retry 200", ...(CLEAN_CITY_FILING_OPEN ? ["FAIL city-filed 200"] : []),
+          ], transcript);
           assert.ok(lines.some(line => line.includes("happy-path: row profit: expected")), transcript);
         }
         for (const line of lines) for (const key of SYNTHETIC) assert.ok(!line.includes(key), "a key reached the output");

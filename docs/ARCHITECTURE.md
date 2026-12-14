@@ -2,7 +2,7 @@
 
 Design record for Goal Diggers. Product intent: [VISION.md](VISION.md). World catalog: [WORLDS.md](WORLDS.md). Milestones: [ROADMAP.md](ROADMAP.md). Release process: [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md) §4.
 
-This describes the `release/guest-launch` branch: M1 API/DB, M2 (Depot v3, `SIM_VERSION` 3), the M3 world seam and the Clean City sim (`lib/worlds/clean-city/`). `RELEASED_WORLDS` lists the Depot at `/` and Clean City at `/clean-city`. City filing is closed while `CLEAN_CITY_FILING_OPEN` (`lib/worlds/catalog.ts`) is `false`. It is not the deployed revision. See the [dated baseline](BASELINE.md) for the production comparison.
+This describes the `release/guest-launch` branch: M1 API/DB, M2 (Depot v3, `SIM_VERSION` 3), the M3 world seam and the Clean City sim (`lib/worlds/clean-city/`). `RELEASED_WORLDS` lists the Depot at `/` and Clean City at `/clean-city`. City filing is closed while `CLEAN_CITY_FILING_OPEN` (`lib/worlds/catalog.ts`) is `false`. Production `main` is `56a3582` after guest-launch stage 1; City filing is still closed. The stage record is in [RECOVERY](RECOVERY.md) Status, and the [dated baseline](BASELINE.md) keeps the older production snapshot.
 
 ## Browser flow
 
@@ -41,7 +41,7 @@ This describes the `release/guest-launch` branch: M1 API/DB, M2 (Depot v3, `SIM_
 ## Known gaps (real coupling and risks)
 
 - **Schema is Depot-only.** The server's `incentivesSchema` (`lib/worlds/depot/server.ts`) requires the six Depot levers. Extra keys are stripped; missing required levers fail validation. Each world's memo schema belongs to its own adapter.
-- **Legacy writer paths still exist.** `run_gate` and `file_run` (v1, `20261211013906_harden_runs.sql`) and `run_gate_v2` and `file_run_v2` (`20261212000000_ip_rate_limit.sql`) read and write only `runs`, and grant execute to `service_role`. Current code does not call them, but a `service_role` caller could, and they cannot see `contest_runs` names or filings. The SQL suite characterizes this (N7): after a legacy v2 filing double-claims a name, `file_run_v3` refuses both owners (PT409). They are retired in a separate lockdown, after the additive migration and deploy, and before any non-Depot filing (ROADMAP M4).
+- **Legacy writer paths still exist.** `run_gate` and `file_run` (v1, `20261211013906_harden_runs.sql`) and `run_gate_v2` and `file_run_v2` (`20261212000000_ip_rate_limit.sql`) read and write only `runs`, and grant execute to `service_role`. Current code does not call them, but a `service_role` caller could, and they cannot see `contest_runs` names or filings. The SQL suite characterizes this (N7): after a legacy v2 filing double-claims a name, `file_run_v3` refuses both owners (PT409). They are retired in a separate lockdown, after the additive migration and deploy, and before any non-Depot filing (ROADMAP M4). The drafted retirement migration (`20261214055147_retire_legacy_writers.sql`) revokes their `service_role` execute; it is not applied.
 - **Identity and limits are intended to be global.** `run_gate_v3` and `file_run_v3` check nicknames and limits across `runs` and `contest_runs` together. The same player may reuse its tag in any world; other players cannot claim it in any world. Player limits apply across worlds (SQL N6, N10c). The IP limit is dormant (N10e) and not used by the guest launch.
 - **Board storage is split.** Depot daily stays in `runs`, keyed by date and version. Other contests use `contest_runs`, keyed by world, scenario, date and version. Any new Depot-only query must use the Depot store, not `contest_runs`.
 - **Board windows are fixed on purpose.** `components/hud/boardTarget.ts` (`BOARD_WINDOWS`) measures 225–450 and 675–900 ticks whatever the day's rush. The rush and rain are read from `dayConditions`, not from the HUD.
@@ -62,7 +62,7 @@ Before enabling M6 account upgrades:
 2. Require a verified signed-in account **and** a valid guest session, explicit confirmation, and a same-origin, CSRF-protected transfer. In one transaction, claim the guest once, retain the original contest identities and first filings, and revoke the guest credential. Retrying the same transfer is safe; concurrent claims by different accounts cannot both succeed.
 3. Derive synced rankings and earned progress from server-verified records. Keep unverified local casebook entries separate. Test blocked storage, loss of the original browser, replay of a consumed claim, conflicting accounts and interrupted transfers. Guest play must still work throughout.
 
-## Decision: player-selected worlds [M3, not released]
+## Decision: player-selected worlds [M3, stage 1 deployed]
 
 - **Player picks the world.** Each world has a URL: `/` is the Depot, `/clean-city` and so on. Only released worlds have a route or a selector entry. Released now: `/` (the Depot) and `/clean-city` (the Clean City board, with filing closed by `CLEAN_CITY_FILING_OPEN`). The date sets conditions within the selected world.
 - **One typed catalog, shared client and server.** `lib/worlds/catalog.ts` holds one definition per world (id, slug, scenario, `simVersion`, labels). The Depot is `slug ""`, route `/`. The client selector, the board URL and the server registry all read these entries. The shared catalog is identity only. It does not carry levers, copy or simulation code.

@@ -8,11 +8,13 @@ Last recorded state. Recheck production, migration history and grants immediatel
 
 | Item | Last recorded state |
 | --- | --- |
-| Production | `main` at `a327012`, per [BASELINE](BASELINE.md) (11 Dec 2026). |
-| Hosted migrations | Five files through `20261211013907_lock_runs.sql`. Migrations A and B not applied. |
-| Legacy writers | `service_role` can execute `run_gate` and `file_run` (v1). Migration A adds the v2 pair. |
+| Production | `main` at `56a3582`, stage 1 deployed (Vercel project `bad-incentives`, deployment `dpl_74rVhtWRqXKfTAFUYvKgRRKgMNBe`, alias `bad-incentives.vercel.app` Ready). Previous: `a327012`, per [BASELINE](BASELINE.md) (11 Dec 2026). |
+| Hosted migrations | Seven applied on production, history through `20261212040211_contest_boards.sql`: the five through `20261211013907_lock_runs.sql`, then migration A and migration B, each applied on its own and verified. Retirement migration `20261214055147_retire_legacy_writers.sql` is in the repo. It is not applied and not approved. |
+| Legacy writers | On production, `service_role` can still execute `run_gate`, `file_run`, `run_gate_v2` and `file_run_v2`. Retirement is not applied. |
+| Stage 1 GET checks | Production, 2026-12-14 UTC: `GET /` and `GET /clean-city` loaded, each board returned the correct daily v3 contest with zero runs, and an unknown `world` returned 400. |
 | Preview | Not used by this release. |
-| Fallback build | None verified yet. The stage 1 build becomes the fallback once it is deployed and its GET checks pass. |
+| Fallback build | `56a3582` is the stage 2 fallback. In a local Chrome rehearsal against the isolated eight-migration stack using test ports, Depot filed successfully, City rankings loaded and City filing stayed closed. No hosted rollback has been run. |
+| Local rehearsal, 2026-12-14 UTC | Verified eight applied versions through `20261214055147` and the full post-retirement matrix on `gd-g1-isolated`, separately from G1's file checks. `service_role` lost the four legacy permissions and retained v3 and both board reads. Both closed and open builds passed 128/128 self-tests and 7/7 G1 HTTP cases. This is not evidence of hosted retirement. |
 
 ## Matrix
 
@@ -33,6 +35,8 @@ Check `to_regprocedure` first. It must return null only for signatures marked "m
 - **After A:** check the first five rows. The v3 functions and the contest tables must not exist.
 - **After B:** check all eight rows.
 - **After retirement:** check all eight rows, every time. Run the full matrix even if the four legacy functions already show FALSE before the retirement migration. Do not skip it.
+
+Recorded on production: the After A and After B checks passed when each migration was applied (2026-12-14 UTC). The After retirement column has not been run.
 
 Any missing function, unexpected value, or extra function where one must not exist is a stop.
 
@@ -71,7 +75,7 @@ Stage each migration the same way:
 
 ## Fallback rules
 
-- **Before the retirement migration (stage 1 build):** if the verified stage 1 build fails, roll back to the previous build only if that build files at `POST /api/runs/v3` and serves both boards. The previous build, `a327012`, cannot serve the Clean City board, so it is not a fallback once stage 1 is deployed. If no build qualifies, hold the current deployment and fix forward.
+- **Before the retirement migration (stage 1 build, now deployed):** if the stage 1 build fails, roll back to the previous build only if that build files at `POST /api/runs/v3` and serves both boards. The previous build, `a327012`, cannot serve the Clean City board, so it is not a fallback once stage 1 is deployed. If no build qualifies, hold the current deployment and fix forward.
 - **After the retirement migration:** fall back only to a build that calls `run_gate_v3` and `file_run_v3`, calls no legacy writer, and passes the full post-retirement matrix. The verified stage 1 build qualifies, provided it still passes that matrix.
 - **No viable fallback:** stop and fix forward. Never revert to `run_gate`, `file_run`, `run_gate_v2` or `file_run_v2`, and never to `a327012`.
 - **Closing City filing:** deploy an approved build with `CLEAN_CITY_FILING_OPEN = false`. This is a deploy, not an instant switch. It does not reopen the legacy writers.

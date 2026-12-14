@@ -4,7 +4,7 @@ Guest-only release. The Depot is at `/` with its nickname board. Clean City is a
 
 The game does not read or store player IP addresses. Filing sends null IP fields. Hosting provider logs are separate.
 
-This file lists steps. It does not record that any step has run. Rollback rules, the matrix and stop decisions are in [RECOVERY](RECOVERY.md).
+This file lists steps. Stage 1 is recorded as done below and in [RECOVERY](RECOVERY.md) Status. No stage 2 step has run. Rollback rules, the matrix and stop decisions are in [RECOVERY](RECOVERY.md).
 
 ## Approvals
 
@@ -19,6 +19,8 @@ This file lists steps. It does not record that any step has run. Rollback rules,
 - **Local checks.** Run the verification list at the end of this file on the exact commit being released.
 
 ## Stage 1: Depot v3 and read-only Clean City
+
+**Status: done on production, 2026-12-14 UTC.** Migration A and migration B were each applied and verified on their own. The release was deployed from `main` at `56a3582` (deployment `dpl_74rVhtWRqXKfTAFUYvKgRRKgMNBe`), and the step 5 GET checks passed. Details are in [RECOVERY](RECOVERY.md) Status.
 
 Run each migration as its own step. Do not apply both at once.
 
@@ -35,11 +37,14 @@ Stage 1 ends with City filing still closed. The verified stage 1 build is the fa
 
 ## Stage 2: retire the legacy writers, then open City filing
 
-6. **Retirement migration (not yet in the repo).** Write, review and dry-run a new migration that revokes `service_role` execute from `run_gate`, `file_run`, `run_gate_v2` and `file_run_v2`. Do not use `supabase/tests/integration/fixtures/retire_legacy_writers.sql`. It is a rehearsal for the disposable cluster and must never be applied to a hosted database. Drop the four functions only in a later change, after no deployed build calls them.
-   - Approve, then apply.
+**Status: not approved. No stage 2 step has run.**
+
+6. **Retirement migration (drafted, not applied, not approved).** `supabase/migrations/20261214055147_retire_legacy_writers.sql` revokes `service_role` execute from `run_gate`, `file_run`, `run_gate_v2` and `file_run_v2`. The disposable suite applies this same file in N14. The historical fixture `supabase/tests/integration/fixtures/retire_legacy_writers.sql` is no longer applied and must not be used for any hosted change. Drop the four functions only in a later change, after no deployed build calls them.
+   - Immediately before retirement, verify the seven applied migrations through B, the **After B** matrix and the browser-role, table and view checks in RECOVERY. A staged dry run must list only the retirement migration. Earlier results do not count.
+   - Apply only after explicit approval of this specific change. Stop on any failed or unexpected result, as RECOVERY's stop rules say.
    - Run the **full post-retirement matrix**, all eight functions, the browser-role checks and the table checks in RECOVERY. Run it even if the four legacy functions already show FALSE, because the check is the gate.
    - If any check fails, stop. Do not open City filing.
-7. **Open City filing.** Only after step 6 passes. In a separate, approved change, set `CLEAN_CITY_FILING_OPEN` to `true` in `lib/worlds/catalog.ts` and deploy. It is a code constant, not an environment variable. After the deploy, run the production GET checks from step 5. Do not file a test shift.
+7. **Open City filing.** Only after step 6 passes. In a separate, approved change, set `CLEAN_CITY_FILING_OPEN` to `true` in `lib/worlds/catalog.ts` and deploy. It is a code constant, not an environment variable. Repeat the production GET checks from step 5. Verify `/clean-city` shows “Finish a shift to post your score with a nickname” instead of “Scores are local for now”. Do not file a test shift.
 
 ## Rollback
 
@@ -48,7 +53,7 @@ Rollback targets and the fallback rules are in RECOVERY. In short:
 - Before step 6: the verified stage 1 build is the fallback.
 - After step 6: fall back only to a build that calls the v3 functions and no legacy writer, and passes the post-retirement matrix. The stage 1 build qualifies.
 - If no viable fallback exists, stop and fix forward. Never revert to a legacy writer.
-- `a327012` (current `main`) is not a fallback once stage 1 is deployed, because it cannot serve the Clean City board.
+- `a327012` (the production build before stage 1) is not a fallback once stage 1 is deployed, because it cannot serve the Clean City board.
 
 ## Verification
 
@@ -59,7 +64,7 @@ Run these by hand and report the results. No result is recorded in this file.
 - SQL suite, isolated local cluster only: `PG_BIN_DIR=<absolute bin dir> node --test supabase/tests/integration/run.mjs`. See [README](../README.md#verify-a-change).
 - API tests: `app/api/runs/handler.clean-city.test.ts`, `app/api/runs/handler.test.ts` and `app/api/runs/v3/route.test.ts`.
 - G1 self-test, no database: `pnpm exec tsx --conditions=react-server tests/filing/g1-selftest.ts`.
-- G1 live harness: isolated local stack only, never a shared or hosted database.
+- G1 live harness: isolated local stack only, never a shared or hosted database. Require exactly eight guest migrations, including `20261214055147_retire_legacy_writers.sql`. Test both the closed fallback and the open candidate.
 
 ## Not checked by this file
 

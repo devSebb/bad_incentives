@@ -1,11 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleGet, handlePost } from "../../../app/api/runs/handler";
 import { GET } from "../../../app/api/runs/route";
-import { POST } from "../../../app/api/runs/v3/route";
 import { parseCityRow } from "../../../components/worlds/clean-city/CityBoard";
 import { parseDepotRow } from "../../../components/hud/Leaderboard";
 import { fetchBoard } from "../board";
-import { CLEAN_CITY, DEPOT, contestFor, type Contest } from "../catalog";
+import { CLEAN_CITY, CLEAN_CITY_FILING_OPEN, DEPOT, contestFor, type Contest } from "../catalog";
 import { createServerRegistry, RELEASED_SERVER_REGISTRY } from "../server";
 import { depotServerAdapter } from "../depot/server";
 import { cleanCityServerAdapter } from "./server";
@@ -17,6 +16,19 @@ import { CASES, DEFAULT_POLICY, FLEET_SIZE, SHIFT_TICKS, type CityMemo, type Cit
 // Only lib/db is replaced, and every mock fails closed. Nothing here touches a network or a database.
 const { rpc, from, dbRead, dbWrite } = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), dbRead: vi.fn(), dbWrite: vi.fn() }));
 vi.mock("../../db", () => ({ dbRead, dbWrite }));
+
+/** The exported POST as a build with the catalog gate at `filingOpen` would load it. */
+async function releasedPost(filingOpen: boolean) {
+  vi.resetModules();
+  vi.doMock("../catalog", async importOriginal => ({
+    ...await importOriginal<typeof import("../catalog")>(), CLEAN_CITY_FILING_OPEN: filingOpen,
+  }));
+  const { POST } = await import("../../../app/api/runs/v3/route");
+  const { RELEASED_SERVER_REGISTRY: registry } = await import("../server");
+  vi.doUnmock("../catalog");
+  vi.resetModules();
+  return { POST, registry };
+}
 
 const open = "2026-12-10";
 const filing = createServerRegistry([depotServerAdapter, cleanCityServerAdapter], [DEPOT.id, CLEAN_CITY.id]);
@@ -289,13 +301,41 @@ describe("a board the Clean City client must refuse", () => {
   });
 });
 
-describe("filing for Clean City in production", () => {
+const send = ({ POST }: Awaited<ReturnType<typeof releasedPost>>, body: object) =>
+  POST(new Request("http://localhost/api/runs/v3", { method: "POST", headers, body: JSON.stringify(body) }));
+
+describe("filing for Clean City in production while the gate is open", () => {
+  let released: Awaited<ReturnType<typeof releasedPost>>;
+  beforeAll(async () => {
+    released = await releasedPost(true);
+  });
+
+  it("files the real replay through the production route and shows it on the City board only, with no address", async () => {
+    const db = mockDb();
+    const response = await send(released, cityBody);
+    expect(response.status).toBe(200);
+    const truth = steppedByHand(citySeed(open));
+    expect(db.filed).toHaveLength(1);
+    expect(db.filed[0]).toMatchObject({ world_id: "clean-city", sim_version: 3, profit: truth.score, ip_hash: null });
+    expect(JSON.stringify(rpc.mock.calls)).not.toContain("203.0.113.7");
+    const board = await load(contestFor(CLEAN_CITY, open));
+    expect(board.top.map(row => [row.nickname, row.score])).toEqual([["Ward_Boss", truth.score]]);
+    expect(db.tables).not.toContain("runs");
+  });
+});
+
+describe("filing for Clean City in production while the gate is closed", () => {
+  let released: Awaited<ReturnType<typeof releasedPost>>;
+  beforeAll(async () => {
+    released = await releasedPost(false);
+  });
+
   it("stays forbidden through the production route, with no database or replay access", async () => {
     const db = mockDb();
-    const response = await POST(new Request("http://localhost/api/runs/v3", { method: "POST", headers, body: JSON.stringify(cityBody) }));
+    const response = await send(released, cityBody);
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: "Filing for this world is not open yet." });
-    expect(RELEASED_SERVER_REGISTRY.acceptsFilings("clean-city")).toBe(false);
+    expect(released.registry.acceptsFilings("clean-city")).toBe(false);
     expect(dbWrite).not.toHaveBeenCalled();
     expect(rpc).not.toHaveBeenCalled();
     expect(db.filed).toEqual([]);
@@ -303,13 +343,12 @@ describe("filing for Clean City in production", () => {
 
   it("refuses versions 1, 2 and 4 as outdated, and version 3 as not open, with no database access", async () => {
     const db = mockDb();
-    const send = (body: object) => POST(new Request("http://localhost/api/runs/v3", { method: "POST", headers, body: JSON.stringify(body) }));
     for (const simVersion of [1, 2, 4]) {
-      const other = await send({ ...cityBody, simVersion });
+      const other = await send(released, { ...cityBody, simVersion });
       expect(other.status).toBe(400);
       expect(await other.json()).toEqual({ error: "This shift was played on an older version of the game. Reload the page and play again." });
     }
-    expect((await send(cityBody)).status).toBe(403);
+    expect((await send(released, cityBody)).status).toBe(403);
     expect(rpc).not.toHaveBeenCalled();
     expect(db.filed).toEqual([]);
   });
@@ -320,5 +359,11 @@ describe("filing for Clean City in production", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ world: "clean-city", totalRuns: 0, top: [], policiesHidden: true });
     expect(SHIFT_TICKS).toBe(480);
+  });
+});
+
+describe("the released server registry", () => {
+  it("follows the catalog's filing gate", () => {
+    expect(RELEASED_SERVER_REGISTRY.acceptsFilings("clean-city")).toBe(CLEAN_CITY_FILING_OPEN);
   });
 });

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_INCENTIVES, SIM_VERSION as DEPOT_SIM_VERSION } from "../../../lib/sim/types";
-import { CLEAN_CITY, DEPOT, boardUrl, contestFor, contestKey } from "../../../lib/worlds/catalog";
+import { CLEAN_CITY, CLEAN_CITY_FILING_OPEN, DEPOT, boardUrl, contestFor, contestKey } from "../../../lib/worlds/catalog";
 import { cleanCityServerAdapter } from "../../../lib/worlds/clean-city/server";
 import { MAX_MEMOS, SHIFT_TICKS } from "../../../lib/worlds/clean-city/types";
 import { depotServerAdapter } from "../../../lib/worlds/depot/server";
@@ -18,11 +18,27 @@ vi.mock("../../../lib/sim", () => ({ runShift, dailySeed: () => 123 }));
 vi.mock("../../../lib/worlds/clean-city/sim", () => ({ citySeed, replayCity }));
 
 const filingRegistry = createServerRegistry([depotServerAdapter, cleanCityServerAdapter], [DEPOT.id, CLEAN_CITY.id]);
+const closedRegistry = createServerRegistry([depotServerAdapter, cleanCityServerAdapter]);
 const closedRegistries = [
-  RELEASED_SERVER_REGISTRY,
+  closedRegistry,
   releasedServerRegistry([depotServerAdapter, cleanCityServerAdapter]),
-  createServerRegistry([depotServerAdapter, cleanCityServerAdapter]),
 ];
+
+/**
+ * The exported POST and the released registry as a build with the catalog gate at `filingOpen` would load them,
+ * so both states are exercised whatever the catalog currently says. lib/db and the simulations stay mocked.
+ */
+async function releasedBuild(filingOpen: boolean) {
+  vi.resetModules();
+  vi.doMock("../../../lib/worlds/catalog", async importOriginal => ({
+    ...await importOriginal<typeof import("../../../lib/worlds/catalog")>(), CLEAN_CITY_FILING_OPEN: filingOpen,
+  }));
+  const { POST } = await import("./v3/route");
+  const { RELEASED_SERVER_REGISTRY: registry } = await import("../../../lib/worlds/server");
+  vi.doUnmock("../../../lib/worlds/catalog");
+  vi.resetModules();
+  return { POST, registry };
+}
 
 const date = "2026-12-10";
 const closedDate = "2026-12-01";
@@ -373,7 +389,65 @@ describe("a Clean City board whose store is not ready", () => {
   });
 });
 
-describe("filing for Clean City through the exported POST", () => {
+describe("the released build follows the catalog's filing gate", () => {
+  it("accepts City filings exactly when the gate is open, through the registry and the exported POST", async () => {
+    expect(typeof CLEAN_CITY_FILING_OPEN).toBe("boolean");
+    expect(RELEASED_SERVER_REGISTRY.acceptsFilings("clean-city")).toBe(CLEAN_CITY_FILING_OPEN);
+    expect(RELEASED_SERVER_REGISTRY.acceptsFilings("depot")).toBe(true);
+    if (!CLEAN_CITY_FILING_OPEN) return expectRefused(await filing.POST(request(cityRun)), notOpen, 403);
+    allowSave();
+    expect((await filing.POST(request(cityRun))).status).toBe(200);
+    expect(rpc.mock.calls[1][1].p_run).toMatchObject({ ...cityKey(), seed: seedValue, ip_hash: null });
+  });
+});
+
+describe("the exported POST of a build with City filing open", () => {
+  let open: Awaited<ReturnType<typeof releasedBuild>>;
+  beforeAll(async () => {
+    open = await releasedBuild(true);
+  });
+
+  it.each([undefined, player])("files the server's replay under the City key, with no address stored or sent: %s", async identity => {
+    const hash = identity ? createHash("sha256").update(identity).digest("hex") : null;
+    expect(open.registry.acceptsFilings("clean-city")).toBe(true);
+    allowSave();
+    const response = await open.POST(request({ ...cityRun, ...forged, player: identity }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ...cityContest(), profit: 196.46, robotCredits: 64.126 });
+    expect(replayCity.mock.calls).toEqual([[seedValue, cityRun.memos]]);
+    expect(runShift).not.toHaveBeenCalled();
+    expect(rpc.mock.calls).toEqual([
+      ["run_gate_v3", { p_name: "Ward_Boss", p_hash: hash, p_ip_hash: null }],
+      ["file_run_v3", { p_limit: 10, p_ip_limit: 40, p_run: filedRun(hash) }],
+    ]);
+    const sent = JSON.stringify(rpc.mock.calls);
+    for (const address of [ip, createHash("sha256").update(ip).digest("hex")]) expect(sent).not.toContain(address);
+  });
+
+  it("refuses writes outside production before any database call or replay", async () => {
+    outsideProduction();
+    await expectRefused(await open.POST(request(cityRun)), disabled, 403);
+    await expectRefused(await open.POST(request(depotRun)), disabled, 403);
+  });
+
+  it("keeps the Depot and Clean City filings apart", async () => {
+    allowSave();
+    allowSave();
+    expect((await open.POST(request({ ...depotRun, nickname: "Same" }))).status).toBe(200);
+    expect((await open.POST(request({ ...cityRun, nickname: "Same" }))).status).toBe(200);
+    const [, depotFile, , cityFile] = rpc.mock.calls;
+    expect(depotFile[1].p_run).toMatchObject({ world_id: "depot", scenario: "daily", sim_version: DEPOT_SIM_VERSION, seed: 123, ip_hash: null });
+    expect(cityFile[1].p_run).toMatchObject({ ...cityKey(), seed: seedValue, ip_hash: null });
+    expect(runShift.mock.calls).toEqual([[123, depotRun.memos]]);
+    expect(replayCity.mock.calls).toEqual([[seedValue, cityRun.memos]]);
+  });
+});
+
+describe("the exported POST of a build with City filing closed", () => {
+  let shut: Awaited<ReturnType<typeof releasedBuild>>;
+  beforeAll(async () => {
+    shut = await releasedBuild(false);
+  });
   it.each<[string, object]>([
     ["a valid shift", cityRun],
     ["a valid shift with a player", { ...cityRun, player }],
@@ -381,7 +455,7 @@ describe("filing for Clean City through the exported POST", () => {
     ["one memo", { ...cityRun, memos: [memo(0)] }],
     ["yesterday's shift", { ...cityRun, date: "2026-12-09" }],
   ])("refuses %s with 403 before any database call or replay", async (_label, body) => {
-    await expectRefused(await filing.POST(request(body)), notOpen, 403);
+    await expectRefused(await shut.POST(request(body)), notOpen, 403);
   });
 
   it("is not opened by the URL, headers, body or environment", async () => {
@@ -390,16 +464,16 @@ describe("filing for Clean City through the exported POST", () => {
     vi.stubEnv("NEXT_PUBLIC_CLEAN_CITY_FILINGS", "true");
     const search = "?world=clean-city&filingWorlds=clean-city&filings=1&acceptsFilings=true";
     const headers = { ...ipHeaders, "x-filing-worlds": "clean-city", "x-accepts-filings": "true", "x-world": "depot" };
-    await expectRefused(await filing.POST(request({ ...cityRun, ...forged, player }, search, headers)), notOpen, 403);
+    await expectRefused(await shut.POST(request({ ...cityRun, ...forged, player }, search, headers)), notOpen, 403);
   });
 
   it("refuses with the same 403 outside production", async () => {
     outsideProduction();
-    await expectRefused(await filing.POST(request(cityRun)), notOpen, 403);
+    await expectRefused(await shut.POST(request(cityRun)), notOpen, 403);
   });
 
   it("refuses on every registry that keeps the default filing worlds", async () => {
-    for (const worlds of closedRegistries) {
+    for (const worlds of [...closedRegistries, shut.registry]) {
       expect(worlds.acceptsFilings("clean-city")).toBe(false);
       await expectRefused(await post({ ...cityRun, ...forged }, worlds), notOpen, 403);
     }
@@ -407,7 +481,7 @@ describe("filing for Clean City through the exported POST", () => {
 
   it("still files the Depot", async () => {
     allowSave();
-    const response = await filing.POST(request(depotRun));
+    const response = await shut.POST(request(depotRun));
     expect(response.status).toBe(200);
     expect(rpc.mock.calls.map(call => call[0])).toEqual(["run_gate_v3", "file_run_v3"]);
     expect(rpc.mock.calls[1][1].p_run).toMatchObject({ world_id: "depot", scenario: "daily", sim_version: DEPOT_SIM_VERSION, seed: 123, profit: 51.13 });
@@ -427,8 +501,8 @@ describe("filing for Clean City through the exported POST", () => {
       [{ ...cityRun, simVersion: 2, date: closedDate }, reload],
       [{ ...cityRun, date: closedDate }, closed],
     ];
-    for (const [body, error] of steps) await expectRefused(await filing.POST(request(body)), error);
-    await expectRefused(await filing.POST(request(cityRun)), notOpen, 403);
+    for (const [body, error] of steps) await expectRefused(await shut.POST(request(body)), error);
+    await expectRefused(await shut.POST(request(cityRun)), notOpen, 403);
   });
 });
 
@@ -500,7 +574,7 @@ describe("filing for Clean City on a registry that opens it", () => {
     ["null memos", null, "Invalid input: expected array, received null"],
     ["a null memo", [null], "Invalid input: expected object, received null"],
   ])("rejects %s with 400 before any database call or replay", async (_label, memos, error) => {
-    for (const worlds of [filingRegistry, RELEASED_SERVER_REGISTRY]) await expectRefused(await post({ ...cityRun, memos }, worlds), { error });
+    for (const worlds of [filingRegistry, closedRegistry, RELEASED_SERVER_REGISTRY]) await expectRefused(await post({ ...cityRun, memos }, worlds), { error });
     outsideProduction();
     await expectRefused(await post({ ...cityRun, memos }), { error });
   });
@@ -528,7 +602,7 @@ describe("filing for Clean City on a registry that opens it", () => {
   });
 
   it("requires the city's scenario to be named", async () => {
-    for (const worlds of [filingRegistry, RELEASED_SERVER_REGISTRY]) {
+    for (const worlds of [filingRegistry, closedRegistry, RELEASED_SERVER_REGISTRY]) {
       await expectRefused(await post({ ...cityRun, scenario: undefined }, worlds), unnamed);
       await expectRefused(await post({ ...cityRun, ...forged, scenario: undefined }, worlds), unnamed);
     }
@@ -543,15 +617,15 @@ describe("filing for Clean City on a registry that opens it", () => {
     ["a fractional version", 1.5], ["a list of versions", [3]],
   ])("refuses %s before the filing gate, the write guard, any database call or replay", async (_label, simVersion) => {
     expect(simVersion).not.toBe(CLEAN_CITY.simVersion);
-    for (const worlds of [filingRegistry, RELEASED_SERVER_REGISTRY]) await expectRefused(await post({ ...cityRun, simVersion }, worlds), reload);
+    for (const worlds of [filingRegistry, closedRegistry, RELEASED_SERVER_REGISTRY]) await expectRefused(await post({ ...cityRun, simVersion }, worlds), reload);
     outsideProduction();
-    for (const worlds of [filingRegistry, RELEASED_SERVER_REGISTRY]) await expectRefused(await post({ ...cityRun, simVersion }, worlds), reload);
+    for (const worlds of [filingRegistry, closedRegistry, RELEASED_SERVER_REGISTRY]) await expectRefused(await post({ ...cityRun, simVersion }, worlds), reload);
   });
 
   it.each([closedDate, "2026-12-08", "2026-12-11", "2026-02-30", "0000-01-01"])("refuses the closed shift %s before the filing gate, the write guard, any database call or replay", async shiftDate => {
-    for (const worlds of [filingRegistry, RELEASED_SERVER_REGISTRY]) await expectRefused(await post({ ...cityRun, date: shiftDate }, worlds), closed);
+    for (const worlds of [filingRegistry, closedRegistry, RELEASED_SERVER_REGISTRY]) await expectRefused(await post({ ...cityRun, date: shiftDate }, worlds), closed);
     outsideProduction();
-    for (const worlds of [filingRegistry, RELEASED_SERVER_REGISTRY]) await expectRefused(await post({ ...cityRun, date: shiftDate }, worlds), closed);
+    for (const worlds of [filingRegistry, closedRegistry, RELEASED_SERVER_REGISTRY]) await expectRefused(await post({ ...cityRun, date: shiftDate }, worlds), closed);
   });
 
   it("reports the version before the date", async () => {
