@@ -20,6 +20,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { cleanupCluster, clusterRoots, guardCleanupRoot, startCluster } from './cluster.mjs';
+import { retentionChecks } from './retention.mjs';
 
 const migrationDir = fileURLToPath(new URL('../../migrations/', import.meta.url));
 const service = 'set role service_role;\n';
@@ -1386,6 +1387,9 @@ function suite(mode) {
     for (const make of [city3, depot3]) await refused(make(22, 'N13-Old', 'n13-old'), 'PT429', 2);
     assert.deepEqual([await count(onDate(22)), await ccount(onDate(22))], [6, 6]);
   });
+
+  // Retention and installer guards (P1–P7) use fresh databases of the same mode.
+  retentionChecks({ check, denied, apply, database: () => database(mode), getCluster: () => cluster });
 
   // ROADMAP M4 rollout step 3, rehearsed on this disposable database only. The fixture is not a migration.
   // Keep this check last: afterwards no legacy writer works for service_role in this database.
