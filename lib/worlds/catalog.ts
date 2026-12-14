@@ -95,7 +95,7 @@ export const CLEAN_CITY: WorldDefinition = Object.freeze({
 
 export const RELEASED_WORLDS: readonly WorldDefinition[] = Object.freeze([DEPOT, CLEAN_CITY]);
 // Open only in a reviewed release after legacy writer retirement and grant checks.
-export const CLEAN_CITY_FILING_OPEN = false;
+export const CLEAN_CITY_FILING_OPEN = true;
 
 export function worldById(id: string, worlds: readonly WorldDefinition[] = RELEASED_WORLDS): WorldDefinition | undefined {
   checkCatalog(worlds);
