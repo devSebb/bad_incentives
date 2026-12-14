@@ -14,7 +14,7 @@ const INVISIBLE = "Pick a visible name";
 
 const post = (nickname: string) => POST(new Request("http://localhost/api/runs/v3", {
   method: "POST",
-  headers: { "content-type": "application/json", "x-vercel-forwarded-for": "203.0.113.7" },
+  headers: { "content-type": "application/json" },
   body: JSON.stringify({ date, nickname, simVersion: SIM_VERSION, memos: [{ tick: 0, incentives: DEFAULT_INCENTIVES }] }),
 }));
 
@@ -24,7 +24,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(`${date}T12:00:00.000Z`));
   vi.stubEnv("VERCEL", "1");
   vi.stubEnv("VERCEL_ENV", "production");
-  vi.stubEnv("RATE_LIMIT_SECRET", "test-only");
+  vi.stubEnv("RATE_LIMIT_SECRET", undefined);
   dbWrite.mockReturnValue({ rpc });
   runShift.mockReturnValue({ ledger: { profit: 1 }, stats: { robotCredits: 1 }, loopholes: [] });
 });

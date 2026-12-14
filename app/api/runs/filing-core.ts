@@ -1,8 +1,7 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { canUseNickname, histogram, IP_SUBMISSION_LIMIT, percentile, rateLimited, SUBMISSION_LIMIT } from "../../../lib/board";
-import { trustedIpBucket } from "../../../lib/ipBucket";
 import { DEPOT, type Contest } from "../../../lib/worlds/catalog";
 import { resolveContest, resolveWorld, type ContestError, type ServerRegistry, type ServerStorage } from "../../../lib/worlds/server";
 import { isCalendarDate, isOpenBoardDate, utcWindow } from "../../../lib/worlds/utc";
@@ -12,7 +11,6 @@ export type FilingPorts = {
   writesAllowed: () => boolean;
   writeDb: () => SupabaseClient;
   readDb: () => SupabaseClient;
-  rateLimitSecret: () => string | undefined;
 };
 
 // Memos are checked by the selected world's adapter, after the fields every world shares.
@@ -47,17 +45,6 @@ function invalid(error: string) {
 
 function unresolved({ status, error }: ContestError) {
   return Response.json({ error }, { status });
-}
-
-function requestIpHash(request: Request, ports: FilingPorts) {
-  const secret = ports.rateLimitSecret();
-  if (!secret) return saveFailed("Missing RATE_LIMIT_SECRET in production");
-  // Vercel sets this header at ingress from the peer IP, not the client's forwarding headers.
-  const forwarded = request.headers.get("x-vercel-forwarded-for");
-  if (!forwarded?.split(",", 1)[0].trim()) return saveFailed("Missing x-vercel-forwarded-for in production");
-  const bucket = trustedIpBucket(forwarded);
-  if (!bucket) return saveFailed("Malformed x-vercel-forwarded-for in production");
-  return createHmac("sha256", secret).update(bucket).digest("hex");
 }
 
 function refused(status: 409 | 429) {
@@ -104,17 +91,16 @@ export async function filePost(request: Request, registry: ServerRegistry, ports
   }
 
   const playerHash = player ? createHash("sha256").update(player).digest("hex") : null;
-  const ipHash = requestIpHash(request, ports);
-  if (ipHash instanceof Response) return ipHash;
   const db = ports.writeDb();
+  // No IP tracking: the IP hash is always null, so the SQL gate skips the IP count.
   const { data: gate, error: gateError } = await db.rpc("run_gate_v3", {
-    p_name: nickname, p_hash: playerHash, p_ip_hash: ipHash,
+    p_name: nickname, p_hash: playerHash, p_ip_hash: null,
   }).single<{
-    conflicting_owner: string | null; recent_count: number; recent_ip_count: number;
+    conflicting_owner: string | null; recent_count: number;
   }>();
   if (gateError || !gate) return saveFailed(gateError?.code);
   if (!canUseNickname(playerHash, gate.conflicting_owner)) return refused(409);
-  if (rateLimited(gate.recent_count, gate.recent_ip_count)) return refused(429);
+  if (rateLimited(gate.recent_count)) return refused(429);
 
   const seed = adapter.seedFor(date);
   const result = adapter.replay(seed, memos.memos);
@@ -122,10 +108,12 @@ export async function filePost(request: Request, registry: ServerRegistry, ports
 
   const { data: receipt, error } = await db.rpc("file_run_v3", {
     p_limit: SUBMISSION_LIMIT,
+    // Dormant: ip_hash is always null and the SQL applies this only to a non-null ip_hash.
+    // Kept because the nullable file_run_v3 signature (20261212040211_contest_boards.sql) requires it.
     p_ip_limit: IP_SUBMISSION_LIMIT,
     p_run: {
       world_id: contest.world, scenario: contest.scenario,
-      shift_date: date, sim_version: contest.simVersion, player_hash: playerHash, ip_hash: ipHash,
+      shift_date: date, sim_version: contest.simVersion, player_hash: playerHash, ip_hash: null,
       seed, nickname, memos: memos.memos, profit,
       robot_credits: round2(result.robotMetric),
       ledger: result.ledger, stats: result.stats, loopholes: result.loopholes,

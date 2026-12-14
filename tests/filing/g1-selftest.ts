@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { filePost, type FilingPorts } from "../../app/api/runs/filing-core";
-import { trustedIpBucket } from "../../lib/ipBucket";
 import { DEFAULT_INCENTIVES } from "../../lib/sim/types";
 import { DEFAULT_POLICY } from "../../lib/worlds/clean-city/types";
 import { RELEASED_SERVER_REGISTRY } from "../../lib/worlds/server";
@@ -142,13 +141,16 @@ async function startStandIn(date: string, tamper: boolean) {
     request.on("data", chunk => { body += chunk; });
     request.on("end", () => done(body));
   });
+  /** Every RPC and table request that passed the key check, in arrival order. */
+  const requests: { path: string; body: Record<string, unknown> }[] = [];
   const server = createServer((request, response) => {
     void (async () => {
       if (request.headers.apikey !== SERVICE || request.headers.authorization !== `Bearer ${SERVICE}`) return json(response, 401, { code: "401" });
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       const path = url.pathname.replace(/^\/rest\/v1\//, "");
       const body = request.method === "POST" ? JSON.parse(await text(request)) as Record<string, unknown> : {};
-      if (path === "rpc/run_gate_v3") return json(response, 200, { conflicting_owner: null, recent_count: 0, recent_ip_count: 0 });
+      requests.push({ path, body });
+      if (path === "rpc/run_gate_v3") return json(response, 200, { conflicting_owner: null, recent_count: 0 });
       if (path === "rpc/file_run_v3") {
         const filing = body.p_run as Stand & { world_id: string; scenario: string };
         if (filing.world_id !== "depot" || filing.scenario !== "daily") return json(response, 400, { code: "PT400" });
@@ -193,7 +195,7 @@ async function startStandIn(date: string, tamper: boolean) {
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", () => done()));
   return {
-    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, runs,
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, runs, requests,
     close: () => new Promise<void>(done => {
       server.close(() => done());
       server.closeAllConnections();
@@ -599,7 +601,7 @@ async function main() {
   console.log("# filing core seam");
   await test("the core asks each port only where the handler read it, and never opens a client when refused", async () => {
     const asked: string[] = [];
-    const ports = (allowed: boolean, secret: string | undefined): FilingPorts => ({
+    const ports = (allowed: boolean): FilingPorts => ({
       writesAllowed: () => {
         asked.push("writesAllowed");
         return allowed;
@@ -612,30 +614,26 @@ async function main() {
         asked.push("readDb");
         return undefined as unknown as SupabaseClient;
       },
-      rateLimitSecret: () => {
-        asked.push("rateLimitSecret");
-        return secret;
-      },
     });
-    const file = (body: unknown, using: FilingPorts) => filePost(new Request("http://127.0.0.1/api/runs", posted(body)), RELEASED_SERVER_REGISTRY, using);
-    const refusedByGuard = await file(depotFiling, ports(false, "synthetic"));
+    /** `headers` given: sent instead of the default forwarding header, so `{}` sends none. */
+    const file = (body: unknown, using: FilingPorts, headers?: Record<string, string>) => filePost(
+      new Request("http://127.0.0.1/api/runs", headers === undefined ? posted(body) : {
+        method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body),
+      }),
+      RELEASED_SERVER_REGISTRY, using,
+    );
+    const refusedByGuard = await file(depotFiling, ports(false));
     assert.deepEqual([refusedByGuard.status, await refusedByGuard.text(), asked.splice(0)], [403, GUARD_BODY, ["writesAllowed"]]);
-    const closedWorld = await file({ ...depotFiling, ...CITY_FILING }, ports(true, "synthetic"));
+    const closedWorld = await file({ ...depotFiling, ...CITY_FILING }, ports(true));
     assert.deepEqual([closedWorld.status, await closedWorld.text(), asked.splice(0)], [403, CITY_BODY, []]);
-    const oldVersion = await file({ ...depotFiling, simVersion: 2 }, ports(true, "synthetic"));
+    const oldVersion = await file({ ...depotFiling, simVersion: 2 }, ports(true));
     assert.deepEqual([oldVersion.status, await oldVersion.text(), asked.splice(0)], [400, VERSION_BODY, []]);
-    const logged: unknown[][] = [];
-    const original = console.error;
-    console.error = (...values: unknown[]) => { logged.push(values); };
-    try {
-      const noSecret = await file(depotFiling, ports(true, undefined));
-      assert.deepEqual([noSecret.status, await noSecret.text(), asked.splice(0)], [500, '{"error":"Could not save your run"}', ["writesAllowed", "rateLimitSecret"]]);
-      await assert.rejects(file(depotFiling, ports(true, "synthetic")), /synthetic: no client/);
-      assert.deepEqual(asked.splice(0), ["writesAllowed", "rateLimitSecret", "writeDb"]);
-    } finally {
-      console.error = original;
-    }
-    assert.deepEqual(logged, [["runs submission failed", "Missing RATE_LIMIT_SECRET in production"]]);
+    // A valid filing with no forwarding header reaches the write client.
+    await assert.rejects(file(depotFiling, ports(true), {}), /synthetic: no client/);
+    assert.deepEqual(asked.splice(0), ["writesAllowed", "writeDb"]);
+    // Misleading forwarding asks the same ports in the same order.
+    await assert.rejects(file(depotFiling, ports(true), { "x-forwarded-for": "203.0.113.9", "x-vercel-forwarded-for": "2001:db8:0:dec0::7" }), /synthetic: no client/);
+    assert.deepEqual(asked.splice(0), ["writesAllowed", "writeDb"]);
   });
 
   console.log("# production route exports, real environment, real HTTP");
@@ -697,15 +695,14 @@ async function main() {
     }
     assert.equal(diagnostic(text, [key], 200), redact(text, [key]));
   });
-  await test("writes the IPv6 bucket by hand in the form the handler derives", () => {
+  await test("makes a synthetic manager with documentation addresses only", () => {
     for (let i = 0; i < 200; i++) {
       const identity = newIdentity(new Date());
       assert.match(identity.ip, /^2001:db8:[1-9a-f][0-9a-f]{3}:[1-9a-f][0-9a-f]{3}::5$/);
-      assert.equal(identity.bucket, `${identity.ip.slice(0, -1)}/64`);
-      assert.equal(trustedIpBucket(identity.ip), identity.bucket);
+      assert.match(identity.decoy, /^2001:db8:/);
+      assert.notEqual(identity.decoy, identity.ip);
       assert.match(identity.player, /^[A-Za-z0-9_-]{16,64}$/);
       assert.match(identity.nickname, /^G1 [0-9a-f]{6}$/);
-      assert.ok(Buffer.from(identity.secret, "base64url").length >= 32);
       assert.deepEqual(identity.memos.map(memo => memo.tick), [0, 240]);
       assert.notDeepEqual(identity.memos[0].incentives, identity.memos[1].incentives);
     }
@@ -751,6 +748,15 @@ async function main() {
             "PASS guard-denial 403", "PASS legacy-url-retired 400", "PASS happy-path 200", "PASS board-read 200", "PASS retry 200", "PASS denied-city 403", "PASS version-refused 400",
           ], transcript);
           assert.equal(standIn.runs.length, 6, "two filings on top of four seeded rows");
+          const gates = standIn.requests.filter(({ path }) => path === "rpc/run_gate_v3");
+          const filings = standIn.requests.filter(({ path }) => path === "rpc/file_run_v3");
+          assert.deepEqual([gates.length, filings.length], [2, 2], "one gate and one filing for each of the two filings");
+          for (const { body } of gates) assert.ok("p_ip_hash" in body && body.p_ip_hash === null, "run_gate_v3 was sent a p_ip_hash other than null");
+          for (const { body } of filings) {
+            assert.equal(body.p_ip_limit, 40, "file_run_v3 was sent a p_ip_limit other than 40");
+            const filed = body.p_run as Record<string, unknown> | undefined;
+            assert.ok(filed !== undefined && "ip_hash" in filed && filed.ip_hash === null, "file_run_v3 was sent a p_run.ip_hash other than null");
+          }
         } else {
           assert.deepEqual(summary.filter(line => line.startsWith("FAIL")), ["FAIL happy-path 200", "FAIL board-read 200", "FAIL retry 200"], transcript);
           assert.ok(lines.some(line => line.includes("happy-path: row profit: expected")), transcript);

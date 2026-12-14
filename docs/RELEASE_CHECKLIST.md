@@ -1,60 +1,66 @@
-# Release checklist: Clean City (`release/clean-city`)
+# Release checklist: guest launch (`release/guest-launch`)
 
-Guest-only release. The Depot is at `/`. Clean City is at `/clean-city`. Its board can be read. City filing is closed until step 10 below. There are no accounts, sign-in, progression, Robot Garage, weekly event or private challenges. Players are identified by a per-browser guest id (`gd.player`). A nickname is a display name, not proof of identity. Clearing browser storage loses access to that guest's records.
+Guest-only release. The Depot is at `/` with its nickname board. Clean City is at `/clean-city`: it is playable, with its own readable board and local best. In stage 1, only Depot shifts can be filed, and filing is optional for players. City filing stays closed (403) until stage 2. There are no accounts, sign-in, progression, Robot Garage, weekly event or private challenges. Players are identified by a per-browser guest id (`gd.player`). A nickname is a display name, not proof of identity. Clearing browser storage loses access to that guest's records.
 
-This file lists steps. It does not record that any step has run. Every hosted step (Preview, environment, migrations, deploy, grants, lockdown, flag change, rollback) needs explicit approval.
+The game does not read or store player IP addresses. Filing sends null IP fields. Hosting provider logs are separate.
 
-Recovery, stop decisions, the local compatibility rehearsal and the IP-hash cleanup plan are in [RECOVERY](RECOVERY.md). Read it before any hosted step.
+This file lists steps. It does not record that any step has run. Rollback rules, the matrix and stop decisions are in [RECOVERY](RECOVERY.md).
 
-## Release notes
+## Approvals
 
-### Added
+- **Needs approval before it runs:** every hosted change. That means applying a migration, deploying, changing a flag, a lockdown, a rollback deploy, and any git commit, push, merge or deploy.
+- **No separate approval:** read-only checks (GET requests and grants reads). Run them as part of the change they check, in the same step.
+- **Never:** test POSTs or test shifts against production, Preview or a shared database.
 
-- Clean City at `/clean-city`: a board for each UTC date, with its own `SIM_VERSION` and board key. Its shifts are never shown on the Depot board, and the reverse holds.
-- The Depot release's changes apply to this release too: daily conditions and forecast (`SIM_VERSION` 3 for the Depot), and the unranked appeal.
+## Before stage 1
 
-### Changed
+- **Source.** Deploy only from `release/guest-launch`. Not `dev`, not a PR branch. Release directly to `main` after approval. No Preview step is part of this release.
+- **Environment.** No environment variable changes.
+- **Local checks.** Run the verification list at the end of this file on the exact commit being released.
 
-- Filing for both worlds uses `POST /api/runs/v3`. The board is `GET /api/runs?world=&date=&scenario=&simVersion=`. Each board shows only its own world's rows.
-- A City filing returns 403 ("Filing for this world is not open yet.") while `CLEAN_CITY_FILING_OPEN` is `false`.
-- An unknown world returns 400 ("Unknown world").
-- Filing limits: 10 per player or name and 40 per network bucket in 10 minutes, counted across both worlds and both stores.
+## Stage 1: Depot v3 and read-only Clean City
 
-### Removed
+Run each migration as its own step. Do not apply both at once.
 
-- `POST /api/runs`. It returns 400 with a reload message and files nothing for either world.
+1. **Baseline (read-only, part of step 2).** Migration history must match the five files through `20261211013907_lock_runs.sql`. Run the baseline column of the matrix in RECOVERY. Stop on any drift.
+2. **Migration A: `20261212000000_ip_rate_limit.sql`.**
+   - Stage it, dry-run it, and confirm exactly one pending file. Approve, then apply.
+   - Run the after-A column of the matrix and the browser-role checks in RECOVERY.
+   - If any check fails, stop. The migration has been applied, so say so. Do not describe it as not applied. Reconcile with approval.
+3. **Migration B: `20261212040211_contest_boards.sql`.** Only after migration A's checks pass. Stage, dry-run (exactly one pending file), approve, apply. Run the after-B column of the matrix, plus the table, RLS and view checks in RECOVERY. If any check fails, stop as in step 2.
+4. **Deploy the stage 1 build.** Approve, then deploy. Record the deployment ID.
+5. **GET checks, production, immediately after deploy:** `GET /`, `GET /clean-city`, `GET /api/runs?date=YYYY-MM-DD` (Depot board) and `GET /api/runs?world=clean-city&date=YYYY-MM-DD&scenario=daily&simVersion=<City version>` (City board). Each board returns only its own world's rows. An unknown `world` returns 400. If a check fails, stop and follow RECOVERY's stop rules.
 
-## Operator checklist (staged)
+Stage 1 ends with City filing still closed. The verified stage 1 build is the fallback for stage 2.
 
-1. **Preview isolation.** The privileged Preview key was removed earlier (reported). Do not set it again. Preview's database is not verified as separate; verify that before any untrusted branch runs.
-2. **Ingress and secret.** Confirm that Vercel production sets `VERCEL=1` and `VERCEL_ENV=production`, and that the trusted client-IP header is present (not verified yet). `RATE_LIMIT_SECRET` was provisioned in Production earlier (reported). Do not set it again. Verify the name only; never print values. It takes effect at the next deploy.
-3. **Migrations 1 and 2 (verify only).** The Depot release applies both, so City normally finds both applied. Read-only check, against the complete seven-file history: the target's history must match all seven files exactly. Compare `20261212000000_ip_rate_limit.sql` and `20261212040211_contest_boards.sql` byte-for-byte with the approved `release/depot-v3` copies. Expect zero pending. Never compare a six-file prefix against a seven-file history. No push and no apply from City. Any mismatch or pending file: STOP and report.
-4. **Cleanup schedule and lockdown status (read-only).** Verify the cleanup against the scheduled-tick evidence in RECOVERY: one active `gd-expire-ip-hashes` job, owner `postgres`, the most recent scheduled tick successful in `cron.job_run_details`, and the execution target verified. Check whether the shared lockdown (step 9) is already applied. If it is, verify the after-lockdown matrix in RECOVERY, read-only. Do not repeat the lockdown. Change nothing.
-5. **Grants check (after each migration, before deploy).** `anon` and `authenticated` have no direct read of `runs` or `loophole_stats`, and no execute on `run_gate_v2`, `file_run_v2`, `board_rows`, `run_gate`, `file_run`. After migration 2, verify that only `service_role` among API roles can read and insert into `contest_runs`, read `contest_loophole_stats`, or execute `run_gate_v3`, `file_run_v3` and `contest_board_rows`. Check effective privileges on the target (`has_table_privilege`, `has_any_column_privilege`, and `has_function_privilege('service_role', …)` for the eight functions in the RECOVERY lockdown matrix), not just the local suite. Before lockdown, the four legacy functions must be TRUE; after lockdown, FALSE. The other four stay TRUE in both states. `anon` and `authenticated` are FALSE for all eight. A missing or mixed result: STOP. Before the v3 production filing deploy, cleanup requirements A, B and D and the scheduled-tick evidence in RECOVERY must be recorded.
-6. **Deploy the release.** Filing for both worlds is `POST /api/runs/v3`. `POST /api/runs` must return 400, as covered by `app/api/runs/route.test.ts`; do not send a POST to production. `CLEAN_CITY_FILING_OPEN` stays `false` at this point. Record the deployment ID.
-7. **GET verification, immediately after deploy and before any lockdown.** GET only, on production: `GET /`, `GET /clean-city`, and `GET /api/runs?date=YYYY-MM-DD` for the Depot and `GET /api/runs?world=clean-city&date=YYYY-MM-DD&scenario=daily&simVersion=<city version>`. Confirm each board returns only its own world's rows. Confirm an unknown world returns 400.
-8. **Select and test a v3-compatible rollback, before lockdown.** Pick the candidate. Test the exact deployed source only against a verified local isolated database: it must file at `/api/runs/v3` and serve both boards. Never send a test POST to hosted or Preview. Record its deployment ID. The local rehearsal in RECOVERY does not replace this test. Do not use a build that only has `POST /api/runs`.
-9. **Legacy writer retirement (one lockdown, shared by both releases).** Only after steps 7 and 8. Run it once, for whichever release reaches step 9 first; never repeat it for the other release. Remove `service_role` execute from `run_gate`, `file_run`, `run_gate_v2` and `file_run_v2`. Drop them in a later step, only after no deployed revision calls them. `board_rows` and the Depot read path stay. Re-run step 5 with the after-lockdown matrix. Afterwards, rollback is v3 only.
-10. **Open City filing.** Only after step 9, a verified after-lockdown matrix (RECOVERY), and a fresh GET check. Change the constant `CLEAN_CITY_FILING_OPEN` in `lib/worlds/catalog.ts` to `true` in a separate, approved release. It is a code constant, not an environment variable. After that deploy, run production GET checks only. Do not file a test shift.
+## Stage 2: retire the legacy writers, then open City filing
+
+6. **Retirement migration (not yet in the repo).** Write, review and dry-run a new migration that revokes `service_role` execute from `run_gate`, `file_run`, `run_gate_v2` and `file_run_v2`. Do not use `supabase/tests/integration/fixtures/retire_legacy_writers.sql`. It is a rehearsal for the disposable cluster and must never be applied to a hosted database. Drop the four functions only in a later change, after no deployed build calls them.
+   - Approve, then apply.
+   - Run the **full post-retirement matrix**, all eight functions, the browser-role checks and the table checks in RECOVERY. Run it even if the four legacy functions already show FALSE, because the check is the gate.
+   - If any check fails, stop. Do not open City filing.
+7. **Open City filing.** Only after step 6 passes. In a separate, approved change, set `CLEAN_CITY_FILING_OPEN` to `true` in `lib/worlds/catalog.ts` and deploy. It is a code constant, not an environment variable. After the deploy, run the production GET checks from step 5. Do not file a test shift.
 
 ## Rollback
 
-- The emergency fallback (Option 1 in RECOVERY, `a327012`) is allowed only if both conditions hold: City is not yet released, and step 9 has not run. It serves the Depot only and does not show v3 rows. Only `POST /api/runs/v3` returns 404; a fresh v2 client still files through `POST /api/runs`. It needs separate approval. After any such rollback, verify the v2 Depot board by GET only (`GET /api/runs?date=YYYY-MM-DD`): v2 rows, no v3 rows.
-- After City is released, even with filing closed, a rollback must serve both boards (Depot through `board_rows`, City through `contest_board_rows`). A Depot-only build is not enough.
-- Before step 9, the only build for v3 shifts is the one tested in step 8. After step 9, roll back only to a v3 build that calls `run_gate_v3` and `file_run_v3`. Never `a327012`, and never a build that calls `run_gate`, `file_run`, `run_gate_v2` or `file_run_v2`.
-- To close City filing, redeploy an approved build with the constant `CLEAN_CITY_FILING_OPEN` set to `false`. This does not reopen the legacy writers. Once City is open, never roll back to a build without City routes.
+Rollback targets and the fallback rules are in RECOVERY. In short:
+
+- Before step 6: the verified stage 1 build is the fallback.
+- After step 6: fall back only to a build that calls the v3 functions and no legacy writer, and passes the post-retirement matrix. The stage 1 build qualifies.
+- If no viable fallback exists, stop and fix forward. Never revert to a legacy writer.
+- `a327012` (current `main`) is not a fallback once stage 1 is deployed, because it cannot serve the Clean City board.
 
 ## Verification
 
-Run these by hand. No result is recorded in this file.
+Run these by hand and report the results. No result is recorded in this file.
 
 - `pnpm install --frozen-lockfile`, then `pnpm exec next typegen` on a fresh tree, before `tsc`.
 - `pnpm test`, `pnpm lint`, `pnpm exec tsc --noEmit --incremental false`, `pnpm build`.
-- SQL suite: `PG_BIN_DIR=<absolute bin dir> node --test supabase/tests/integration/run.mjs` (see [README](../README.md#verify-a-change)). N12–N14 cover Clean City fixtures and the retired legacy writers.
-- API tests for the City route: `app/api/runs/handler.clean-city.test.ts` and `app/api/runs/v3/route.test.ts`.
+- SQL suite, isolated local cluster only: `PG_BIN_DIR=<absolute bin dir> node --test supabase/tests/integration/run.mjs`. See [README](../README.md#verify-a-change).
+- API tests: `app/api/runs/handler.clean-city.test.ts`, `app/api/runs/handler.test.ts` and `app/api/runs/v3/route.test.ts`.
 - G1 self-test, no database: `pnpm exec tsx --conditions=react-server tests/filing/g1-selftest.ts`.
-- G1 live harness: lead only, on an isolated local stack outside the repository. Never use a shared or hosted database.
+- G1 live harness: isolated local stack only, never a shared or hosted database.
 
 ## Not checked by this file
 
-Hosted database state and grants, Vercel ingress, Preview isolation, production environment names, the deployed revision, and the live value of `CLEAN_CITY_FILING_OPEN`. Vercel rollback and production ingress are not covered by the local compatibility rehearsal in RECOVERY. Passing checks do not prove those.
+Hosted database state and grants, production ingress, the deployed revision, and the live value of `CLEAN_CITY_FILING_OPEN`. Passing local checks do not prove these.

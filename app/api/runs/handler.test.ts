@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_INCENTIVES, SIM_VERSION } from "../../../lib/sim/types";
 import { boardUrl, contestFor, type WorldDefinition } from "../../../lib/worlds/catalog";
@@ -273,7 +273,6 @@ describe("filing in a second world", () => {
     });
     expect(response.status).toBe(200);
     const hash = identity ? createHash("sha256").update(identity).digest("hex") : null;
-    const ipHash = createHmac("sha256", "test-only").update(ip).digest("hex");
     expect(fixtureSeed.mock.calls).toEqual([[date]]);
     expect(fixtureReplay.mock.calls).toEqual([[fixtureSeedValue, fixtureRun.memos]]);
     expect(runShift).not.toHaveBeenCalled();
@@ -281,11 +280,11 @@ describe("filing in a second world", () => {
     expect(dbRead).not.toHaveBeenCalled();
     expect(from).not.toHaveBeenCalled();
     expect(rpc.mock.calls).toEqual([
-      ["run_gate_v3", { p_name: "Ward_Boss", p_hash: hash, p_ip_hash: ipHash }],
+      ["run_gate_v3", { p_name: "Ward_Boss", p_hash: hash, p_ip_hash: null }],
       ["file_run_v3", {
         p_limit: 10, p_ip_limit: 40, p_run: {
           world_id: "fixture-city", scenario: "fixture-day", shift_date: date, sim_version: 1,
-          player_hash: hash, ip_hash: ipHash, seed: fixtureSeedValue, nickname: "Ward_Boss", memos: fixtureRun.memos,
+          player_hash: hash, ip_hash: null, seed: fixtureSeedValue, nickname: "Ward_Boss", memos: fixtureRun.memos,
           profit: 87.46, robot_credits: 12.35, ledger: { tidiness: 87.456 }, stats: { sweeps: 12.3456 }, loopholes: ["handoff"],
         },
       }],
@@ -329,9 +328,8 @@ describe("filing in a second world", () => {
   });
 
   it("checks claims and limits before replaying, and honors transaction-time refusals", async () => {
-    rpc.mockReturnValueOnce(gate("another-hash")).mockReturnValueOnce(gate(null, 10)).mockReturnValueOnce(gate(null, 0, 40));
+    rpc.mockReturnValueOnce(gate("another-hash")).mockReturnValueOnce(gate(null, 10));
     expect((await post({ ...fixtureRun, player })).status).toBe(409);
-    expect((await post(fixtureRun)).status).toBe(429);
     expect((await post(fixtureRun)).status).toBe(429);
     expect(fixtureReplay).not.toHaveBeenCalled();
     for (const status of [409, 429]) {
@@ -353,6 +351,23 @@ describe("filing in a second world", () => {
     expect(await response.json()).toEqual(disabled);
     expectUntouched();
   });
+});
+
+describe("filing without a network identity", () => {
+  it.each([["the Depot", depotRun], ["the opened fixture City", fixtureRun]] as const)(
+    "accepts %s with no address header and no secret", async (_label, body) => {
+      vi.stubEnv("RATE_LIMIT_SECRET", undefined);
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      rpc.mockReturnValueOnce(gate(null, 9, 1_000_000))
+        .mockResolvedValueOnce({ data: { rank: 1, lowerRuns: 0, totalRuns: 1, firstAttempt: false }, error: null });
+      const response = await handlePost(new Request(`${url}/v3`, { method: "POST", body: JSON.stringify(body) }), registry);
+      expect(response.status).toBe(200);
+      expect(rpc.mock.calls.map(call => call[0])).toEqual(["run_gate_v3", "file_run_v3"]);
+      expect(rpc.mock.calls[0][1].p_ip_hash).toBeNull();
+      expect(rpc.mock.calls[1][1].p_run.ip_hash).toBeNull();
+      expect(error).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("memo rules belong to the world", () => {
@@ -545,13 +560,12 @@ describe("the Depot is unchanged", () => {
     }
     expect(filed[1]).toEqual(filed[0]);
     const hash = createHash("sha256").update(player).digest("hex");
-    const ipHash = createHmac("sha256", "test-only").update(ip).digest("hex");
     expect(filed[0].calls).toEqual([
-      ["run_gate_v3", { p_name: "A_B", p_hash: hash, p_ip_hash: ipHash }],
+      ["run_gate_v3", { p_name: "A_B", p_hash: hash, p_ip_hash: null }],
       ["file_run_v3", {
         p_limit: 10, p_ip_limit: 40, p_run: {
           world_id: "depot", scenario: "daily", shift_date: date, sim_version: SIM_VERSION,
-          player_hash: hash, ip_hash: ipHash, seed: 123, nickname: "A_B", memos: depotRun.memos,
+          player_hash: hash, ip_hash: null, seed: 123, nickname: "A_B", memos: depotRun.memos,
           profit: 51.13, robot_credits: 2, ledger: { profit: 51.127 }, stats: { robotCredits: 2 }, loopholes: [],
         },
       }],

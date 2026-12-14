@@ -5,8 +5,8 @@ export function canUseNickname(playerHash: string | null, owner: string | null) 
   return owner === null || playerHash === owner;
 }
 
-export function rateLimited(recentCount: number, recentIpCount: number) {
-  return recentCount >= SUBMISSION_LIMIT || recentIpCount >= IP_SUBMISSION_LIMIT;
+export function rateLimited(recentCount: number) {
+  return recentCount >= SUBMISSION_LIMIT;
 }
 
 export function isFirstAttempt(playerHash: string | null, hasEarlierRun: boolean) {

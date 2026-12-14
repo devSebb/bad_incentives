@@ -10,8 +10,8 @@ optional and off until you turn it on.
 
 **The Depot is at `/`. [Clean City](docs/WORLDS.md#clean-city) is at `/clean-city`, and its board can
 be read. City filing stays closed while `CLEAN_CITY_FILING_OPEN` (`lib/worlds/catalog.ts`) is `false`;
-the server then returns 403 ("Filing for this world is not open yet.").** The catalog lists both
-released worlds. Multi-world support is not yet released; see [ROADMAP](docs/ROADMAP.md) M3 and M4.
+the server then returns 403 ("Filing for this world is not open yet.").** See the
+[release checklist](docs/RELEASE_CHECKLIST.md) for the staged rollout.
 
 ## Run locally
 
@@ -31,9 +31,8 @@ Without it the board request can fail, but you can still play and use the local 
 servers use the same privileged client as production, so reads go to whatever
 `SUPABASE_URL` points to. Filing is refused (403) unless the server runs as Vercel
 production (`VERCEL=1` and `VERCEL_ENV=production`), so `pnpm dev` cannot file. Do not fake
-those variables to get around the guard. Server settings are `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
-and `RATE_LIMIT_SECRET` (needed to file in production; it keys the IP limit). Never expose
-these through client code.
+those variables to get around the guard. Server settings are `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY`. Never expose these through client code.
 
 ## Verify a change
 

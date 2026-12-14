@@ -10,12 +10,15 @@ describe("filing rules", () => {
     expect(canUseNickname("b", "a")).toBe(false);
   });
   it("admits submission ten, but not eleven", () => {
-    expect(rateLimited(9, 0)).toBe(false);
-    expect(rateLimited(10, 0)).toBe(true);
+    expect(rateLimited(0)).toBe(false);
+    expect(rateLimited(9)).toBe(false);
+    expect(rateLimited(10)).toBe(true);
+    expect(rateLimited(11)).toBe(true);
   });
-  it("admits submission forty from a shared IP, but not forty-one", () => {
-    expect(rateLimited(9, 39)).toBe(false);
-    expect(rateLimited(0, 40)).toBe(true);
+  it("has no shared-network limit, whatever else it is handed", () => {
+    const loose = rateLimited as (...counts: number[]) => boolean;
+    expect(loose(0, 40)).toBe(false);
+    expect(loose(9, 1_000_000)).toBe(false);
   });
   it("requires an identity and no earlier run for this shift and version", () => {
     expect(isFirstAttempt("p", false)).toBe(true);

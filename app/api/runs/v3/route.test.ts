@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_INCENTIVES, SHIFT_TICKS, SIM_VERSION } from "../../../../lib/sim/types";
 import * as route from "./route";
@@ -20,11 +20,9 @@ const submission = { date, nickname: "A_B", simVersion: SIM_VERSION, memos: [{ t
 const reload = { error: "This shift was played on an older version of the game. Reload the page and play again." };
 const closed = { error: "That shift is closed" };
 const disabled = { error: "Leaderboard submissions are disabled in this environment." };
-const unsaved = { error: "Could not save your run" };
 const unsupported = { error: "Send the shift as application/json." };
 
 const at = (iso: string) => vi.setSystemTime(new Date(iso));
-const hmac = (bucket: string) => createHmac("sha256", "test-only").update(bucket).digest("hex");
 const post = (body: object, headers?: Record<string, string>) =>
   POST(new Request(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }));
 const gate = (conflicting_owner: string | null, recent_count: number, recent_ip_count = 0) => ({
@@ -130,7 +128,7 @@ it.each([
   expectUntouched();
 });
 
-it("refuses rather than skips the IP limit when the secret and IP are missing outside production", async () => {
+it("still refuses writes outside production with no secret or address, and logs nothing", async () => {
   vi.stubEnv("VERCEL", undefined);
   vi.stubEnv("VERCEL_ENV", "development");
   vi.stubEnv("RATE_LIMIT_SECRET", undefined);
@@ -255,24 +253,24 @@ it.each([undefined, player])("checks claims and limits before spending CPU on a 
 });
 
 it.each([undefined, player])("saves only hashed identifiers, verified score and server rules version", async identity => {
-  rpc.mockReturnValueOnce(gate(null, 9, 39)).mockResolvedValueOnce({
+  rpc.mockReturnValueOnce(gate(null, 9, 1_000_000)).mockResolvedValueOnce({
     data: { rank: 3, lowerRuns: 2, totalRuns: 6, firstAttempt: !!identity }, error: null,
   });
   const response = await post({ ...submission, player: identity, profit: 1000, first_attempt: true, seed: 456, conditions: { payrollRate: 0, rain: null } }, ipHeaders);
   expect(response.status).toBe(200);
   expect(runShift).toHaveBeenCalledWith(123, submission.memos);
   const hash = identity ? createHash("sha256").update(identity).digest("hex") : null;
-  const ipHash = createHmac("sha256", "test-only").update(ip).digest("hex");
   expect(JSON.stringify(rpc.mock.calls)).not.toContain(ip);
+  if (identity) expect(JSON.stringify(rpc.mock.calls)).not.toContain(identity);
   expect(dbWrite).toHaveBeenCalledTimes(1);
   expect(dbRead).not.toHaveBeenCalled();
   expect(rpc).toHaveBeenCalledTimes(2);
-  expect(rpc).toHaveBeenNthCalledWith(1, "run_gate_v3", { p_name: "A_B", p_hash: hash, p_ip_hash: ipHash });
+  expect(rpc).toHaveBeenNthCalledWith(1, "run_gate_v3", { p_name: "A_B", p_hash: hash, p_ip_hash: null });
   expect(rpc).toHaveBeenNthCalledWith(2, "file_run_v3", {
     p_limit: 10, p_ip_limit: 40, p_run: {
       world_id: "depot", scenario: "daily",
       shift_date: date, seed: 123, nickname: "A_B", memos: submission.memos, profit: 51.13,
-      sim_version: SIM_VERSION, player_hash: hash, ip_hash: ipHash, robot_credits: 2, ledger: { profit: 51.127 },
+      sim_version: SIM_VERSION, player_hash: hash, ip_hash: null, robot_credits: 2, ledger: { profit: 51.127 },
       stats: { robotCredits: 2 }, loopholes: [],
     },
   });
@@ -283,86 +281,63 @@ it.each([undefined, player])("saves only hashed identifiers, verified score and 
   });
 });
 
-it("hashes only the first trusted forwarded address", async () => {
-  allowSave();
-  expect((await post(submission, { "x-vercel-forwarded-for": ` ${ip} , 198.51.100.4` })).status).toBe(200);
-  const ipHash = createHmac("sha256", "test-only").update(ip).digest("hex");
-  expect(rpc.mock.calls[0][1].p_ip_hash).toBe(ipHash);
-  expect(rpc.mock.calls[1][1].p_run.ip_hash).toBe(ipHash);
+// Filing takes no network identity: no header, value or setting can put one into a call.
+it.each<[string, Record<string, string> | undefined]>([
+  ["no headers", undefined],
+  ["the Vercel forwarded address", { "x-vercel-forwarded-for": ip }],
+  ["a list of forwarded addresses", { "x-vercel-forwarded-for": ` ${ip} , 198.51.100.4` }],
+  ["an IPv6 address", { "x-vercel-forwarded-for": "2001:db8:1:2::1" }],
+  ["an empty forwarded address", { "x-vercel-forwarded-for": " " }],
+  ["a malformed forwarded address", { "x-vercel-forwarded-for": "not-an-ip" }],
+  ["a zoned forwarded address", { "x-vercel-forwarded-for": "fe80::1%eth0" }],
+  ["every client-controlled address header", {
+    "x-forwarded-for": ip, "x-real-ip": ip, forwarded: `for=${ip}`, "cf-connecting-ip": ip, "true-client-ip": ip, "x-client-ip": ip,
+  }],
+  ["forged identity headers", { "x-ip-hash": "forged-hash", "x-rate-limit-secret": "forged-secret" }],
+])("files with a null address, with or without a configured secret, given %s", async (_label, headers) => {
+  const spies = (["log", "info", "warn", "error"] as const).map(level => vi.spyOn(console, level).mockImplementation(() => {}));
+  const hash = createHash("sha256").update(player).digest("hex");
+  for (const secret of [undefined, "", "configured-secret"]) {
+    vi.stubEnv("RATE_LIMIT_SECRET", secret);
+    rpc.mockClear();
+    allowSave();
+    const response = await post(
+      { ...submission, player, ip, ip_hash: "forged-hash", p_ip_hash: "forged-hash", rateLimitSecret: "forged-secret" },
+      headers,
+    );
+    expect(response.status).toBe(200);
+    expect(rpc.mock.calls.map(call => call[0])).toEqual(["run_gate_v3", "file_run_v3"]);
+    expect(rpc.mock.calls[0][1]).toEqual({ p_name: "A_B", p_hash: hash, p_ip_hash: null });
+    expect(rpc.mock.calls[1][1].p_ip_limit).toBe(40);
+    expect(rpc.mock.calls[1][1].p_run.ip_hash).toBeNull();
+    const seen = JSON.stringify([rpc.mock.calls, await response.json()]);
+    for (const value of [ip, "198.51.100.4", "2001:db8", "forged", "configured-secret", player]) expect(seen).not.toContain(value);
+  }
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["203.0.113.7", "203.0.113.7"],
-  ["::ffff:203.0.113.7", "203.0.113.7"],
-  ["::ffff:cb00:7107", "203.0.113.7"],
-  ["0:0:0:0:0:FFFF:CB00:7107", "203.0.113.7"],
-  ["2001:db8:1:2::1", "2001:db8:1:2::/64"],
-  ["2001:0db8:0001:0002:0000:0000:0000:0002", "2001:db8:1:2::/64"],
-  ["2001:DB8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::/64"],
-  ["2001:db8:1:3::1", "2001:db8:1:3::/64"],
-  ["2001:db8::1", "2001:db8:0:0::/64"],
-  ["::1", "0:0:0:0::/64"],
-  ["203.0.113.7, not-an-ip", "203.0.113.7"],
-  ["2001:db8:1:2::1, 2001:db8::1::2", "2001:db8:1:2::/64"],
-])("files the trusted address %s under the bucket %s", async (forwarded, bucket) => {
-  allowSave();
-  const response = await post(submission, { "x-vercel-forwarded-for": forwarded, "x-forwarded-for": "192.0.2.9" });
-  expect(response.status).toBe(200);
-  expect(rpc).toHaveBeenCalledTimes(2);
-  expect(rpc.mock.calls[0][0]).toBe("run_gate_v3");
-  expect(rpc.mock.calls[0][1].p_ip_hash).toBe(hmac(bucket));
-  expect(rpc.mock.calls[1][0]).toBe("file_run_v3");
-  expect(rpc.mock.calls[1][1].p_run.ip_hash).toBe(hmac(bucket));
-  expect(hmac("2001:db8:1:3::/64")).not.toBe(hmac("2001:db8:1:2::/64"));
-  expect(hmac("2001:db8:1:2::/64")).not.toBe(hmac("203.0.113.7"));
-});
-
-it.each([
-  "not-an-ip", "203.0.113", "203.0.113.7:443", "[2001:db8::1]", "fe80::1%eth0", "999.1.1.1", "2001:db8::1::2",
-  "::ffff:999.1.1.1", "198.51.100.007", "fe80::2%25eth1", "bad-first, 198.51.100.4",
-])("fails closed in production on the malformed trusted address %s without logging it", async forwarded => {
-  const error = vi.spyOn(console, "error").mockImplementation(() => {});
-  const response = await post({ ...submission, player }, { "x-vercel-forwarded-for": forwarded, "x-forwarded-for": "192.0.2.9" });
-  expect(response.status).toBe(500);
-  expect(await response.json()).toEqual(unsaved);
-  expectUntouched();
-  expect(error.mock.calls).toEqual([["runs submission failed", "Malformed x-vercel-forwarded-for in production"]]);
-  expect(JSON.stringify(error.mock.calls)).not.toContain(forwarded);
-});
-
-it("rejects a full IP bucket before simulation even with no recent player submissions", async () => {
-  rpc.mockReturnValueOnce(gate(null, 0, 40));
-  const response = await post({ ...submission, player }, ipHeaders);
-  expect(response.status).toBe(429);
-  expect(await response.json()).toEqual({ error: "Too many submissions. Try again later." });
+it.each([undefined, player])("accepts the tenth recent shift and refuses the eleventh, per player and name", async identity => {
+  rpc.mockReturnValueOnce(gate(null, 9)).mockResolvedValueOnce({
+    data: { rank: 1, lowerRuns: 0, totalRuns: 10, firstAttempt: false }, error: null,
+  });
+  expect((await post({ ...submission, player: identity })).status).toBe(200);
+  expect(rpc.mock.calls[1][1].p_limit).toBe(10);
+  rpc.mockClear();
+  runShift.mockClear();
+  rpc.mockReturnValueOnce(gate(null, 10));
+  const eleventh = await post({ ...submission, player: identity });
+  expect(eleventh.status).toBe(429);
+  expect(await eleventh.json()).toEqual({ error: "Too many submissions. Try again later." });
   expect(runShift).not.toHaveBeenCalled();
   expect(rpc).toHaveBeenCalledTimes(1);
 });
 
-it.each([
-  ["no headers", undefined],
-  ["only the client-controlled x-forwarded-for", { "x-forwarded-for": ip }],
-  ["an empty trusted header", { "x-vercel-forwarded-for": " " }],
-  ["an empty first trusted value", { "x-vercel-forwarded-for": ` , ${ip}` }],
-])("fails closed every time in production when the trusted IP is missing: %s", async (_label, headers) => {
-  const error = vi.spyOn(console, "error").mockImplementation(() => {});
-  for (const body of [submission, { ...submission, player }]) {
-    const response = await post(body, headers);
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual(unsaved);
-  }
-  expectUntouched();
-  expect(error.mock.calls).toEqual(Array(2).fill(["runs submission failed", "Missing x-vercel-forwarded-for in production"]));
-});
-
-it.each([undefined, ""])("fails before database access or simulation when the secret is missing in production", async secret => {
-  vi.stubEnv("RATE_LIMIT_SECRET", secret);
-  const error = vi.spyOn(console, "error").mockImplementation(() => {});
-  const response = await post(submission, ipHeaders);
-  expect(response.status).toBe(500);
-  expect(await response.json()).toEqual(unsaved);
-  expectUntouched();
-  expect(error.mock.calls).toEqual([["runs submission failed", "Missing RATE_LIMIT_SECRET in production"]]);
+it.each([40, 41, 1_000_000])("ignores a shared-network count of %i", async networkCount => {
+  rpc.mockReturnValueOnce(gate(null, 0, networkCount)).mockResolvedValueOnce({
+    data: { rank: 1, lowerRuns: 0, totalRuns: 1, firstAttempt: false }, error: null,
+  });
+  expect((await post({ ...submission, player }, ipHeaders)).status).toBe(200);
+  expect(runShift).toHaveBeenCalledTimes(1);
 });
 
 it.each([409, 429])("honors transaction-time rejection despite successful preflight", async status => {

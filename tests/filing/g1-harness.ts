@@ -3,7 +3,7 @@
 // Preflight runs first and refuses before any request. Keys stay in this process; output is limited to
 // case names, statuses and redacted differences.
 import { execFile } from "node:child_process";
-import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
@@ -48,23 +48,26 @@ export function diagnostic(text: string, secrets: readonly string[], limit = 160
 
 export type Identity = {
   date: string; nickname: string; player: string; playerHash: string;
-  ip: string; bucket: string; secret: string; ipHash: string; memos: Memo[];
+  /** A synthetic client address: sent as a forwarding header, and looked for in every output as a leak. */
+  ip: string;
+  /** A different fixed address, sent only as misleading forwarding. */
+  decoy: string;
+  memos: Memo[];
 };
 
-/** One run's synthetic manager. The bucket is written out by hand, not taken from `trustedIpBucket`. */
+/** A fixed documentation address. Its second group is 0, which `ip` never has, so the two always differ. */
+const DECOY_IP = "2001:db8:0:dec0::7";
+
+/** One run's synthetic manager. Filing stores no IP data, so the addresses only feed headers and leak checks. */
 export function newIdentity(now: Date): Identity {
-  // Four hex digits with no leading zero, so the address text is already the bucket's canonical form.
+  // Four hex digits with no leading zero.
   const group = () => randomInt(0x1000, 0x10000).toString(16);
-  const [h1, h2] = [group(), group()];
   const player = randomBytes(24).toString("base64url");
-  const secret = randomBytes(48).toString("base64url");
-  const bucket = `2001:db8:${h1}:${h2}::/64`;
   return {
     date: utcWindow(now).today,
     nickname: `G1 ${randomBytes(3).toString("hex")}`,
     player, playerHash: createHash("sha256").update(player).digest("hex"),
-    ip: `2001:db8:${h1}:${h2}::5`, bucket, secret,
-    ipHash: createHmac("sha256", secret).update(bucket).digest("hex"),
+    ip: `2001:db8:${group()}:${group()}::5`, decoy: DECOY_IP,
     memos: [
       { tick: 0, incentives: { ...DEFAULT_INCENTIVES } },
       { tick: 240, incentives: { ...DEFAULT_INCENTIVES, damageFine: (DEFAULT_INCENTIVES.damageFine + 2) % (MAX_NOTCH + 1) } },
@@ -207,7 +210,6 @@ export async function runCases({ apiOrigin, keys, production, now, print }: Cont
       calls.readDb++;
       return client;
     },
-    rateLimitSecret: () => run.secret,
   };
   // Only filing and board reads take the injected ports. The retired path is the route's own export.
   const local = await startServer({
@@ -219,18 +221,24 @@ export async function runCases({ apiOrigin, keys, production, now, print }: Cont
   const toLocal = guardedFetch(local.origin), toGuard = guardedFetch(guard.origin);
   const rest = restReader(apiOrigin, keys.serviceKey);
   const secrets = [
-    keys.serviceKey, keys.anonKey, run.secret, run.player, run.playerHash, run.ipHash, run.ip, run.bucket,
+    keys.serviceKey, keys.anonKey, run.player, run.playerHash, run.ip, run.decoy,
     ...[local.url, guard.url].map(url => url.split("/")[4]),
   ];
   const leaks: [label: string, value: string][] = [
-    ["the player id", run.player], ["the player hash", run.playerHash], ["the IP hash", run.ipHash],
-    ["the rate-limit secret", run.secret], ["the service key", keys.serviceKey], ["the anon key", keys.anonKey],
-    ["the client address", run.ip], ["the IP bucket", run.bucket],
+    ["the player id", run.player], ["the player hash", run.playerHash], ["the service key", keys.serviceKey],
+    ["the anon key", keys.anonKey], ["the client address", run.ip],
+  ];
+  /** An IPv4 documentation address, sent as `x-forwarded-for` in the retry only. */
+  const forwardedV4 = "203.0.113.9";
+  const misleading: [label: string, value: string][] = [
+    ["the client address", run.ip], ["the decoy address", run.decoy], ["the forwarded IPv4 address", forwardedV4],
   ];
 
-  const post = (send: typeof fetch, url: string, body: unknown) => send(url, {
-    method: "POST", headers: { "content-type": "application/json", "x-vercel-forwarded-for": run.ip }, body: JSON.stringify(body),
-  });
+  /** Refused cases send the default forwarding header, where it does not matter. `headers` replaces it entirely. */
+  const post = (send: typeof fetch, url: string, body: unknown, headers: Record<string, string> = { "x-vercel-forwarded-for": run.ip }) =>
+    send(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  /** Database clients opened by the handler since `before`. */
+  const opened = (before: typeof calls) => ({ writeDb: calls.writeDb - before.writeDb, readDb: calls.readDb - before.readDb });
   const depotFiling = { simVersion: 3, player: run.player, nickname: run.nickname, date: run.date, memos: run.memos };
   const dayRuns = { shift_date: `eq.${run.date}`, sim_version: "eq.3" };
   const replay = runShift(dailySeed(run.date), run.memos);
@@ -304,8 +312,11 @@ export async function runCases({ apiOrigin, keys, production, now, print }: Cont
       check.equal("rows in runs for the date", await rest.count("runs", { shift_date: `eq.${run.date}` }), before);
     });
 
+    // A valid filing with no forwarding header at all.
     await runCase("happy-path", async check => {
-      const text = await answer(check, await post(toLocal, local.filingUrl, depotFiling), 200);
+      const sent = { ...calls };
+      const text = await answer(check, await post(toLocal, local.filingUrl, depotFiling, {}), 200);
+      check.equal("database clients opened by the filing", opened(sent), { writeDb: 1, readDb: 0 });
       if (check.status !== 200) return;
       const receipt = JSON.parse(text) as Record<string, unknown>;
       check.equal("contest", [receipt.world, receipt.date, receipt.scenario, receipt.simVersion], ["depot", run.date, "daily", 3]);
@@ -325,7 +336,7 @@ export async function runCases({ apiOrigin, keys, production, now, print }: Cont
       check.equal("row seed", Number(row.seed), dailySeed(run.date));
       check.equal("row memos", row.memos, run.memos);
       check.equal("row player_hash", row.player_hash, run.playerHash);
-      check.equal("row ip_hash", row.ip_hash, run.ipHash);
+      check.ok("row ip_hash is absent or not null", "ip_hash" in row && row.ip_hash === null);
       check.equal("row first_attempt", row.first_attempt, true);
       check.equal("row ledger", row.ledger, JSON.parse(JSON.stringify(replay.ledger)));
       check.equal("row stats", row.stats, JSON.parse(JSON.stringify(replay.stats)));
@@ -334,8 +345,11 @@ export async function runCases({ apiOrigin, keys, production, now, print }: Cont
     });
 
     await runCase("board-read", async check => {
+      const sent = { ...calls };
       const response = await toLocal(`${local.url}?date=${run.date}&simVersion=3`);
       const text = await answer(check, response, 200);
+      // readBoard opens one read client and runs all six queries on it.
+      check.equal("database clients opened by the board read", opened(sent), { writeDb: 0, readDb: 1 });
       if (check.status !== 200) return;
       check.equal("Cache-Control", response.headers.get("cache-control"), "public, s-maxage=10, stale-while-revalidate=30");
       const board = JSON.parse(text) as Record<string, unknown>;
@@ -371,20 +385,32 @@ export async function runCases({ apiOrigin, keys, production, now, print }: Cont
       }
     });
 
+    // The same filing again, with misleading forwarding headers that must change nothing.
     await runCase("retry", async check => {
       const before = await rest.count("runs", dayRuns);
-      const text = await answer(check, await post(toLocal, local.filingUrl, depotFiling), 200);
+      const sent = { ...calls };
+      const text = await answer(check, await post(toLocal, local.filingUrl, depotFiling, {
+        "x-forwarded-for": forwardedV4, "x-vercel-forwarded-for": run.decoy,
+      }), 200);
+      check.equal("database clients opened by the filing", opened(sent), { writeDb: 1, readDb: 0 });
       if (check.status !== 200) return;
       const receipt = JSON.parse(text) as Record<string, unknown>;
       check.equal("firstAttempt", receipt.firstAttempt, false);
       check.equal("profit", receipt.profit, profit);
       check.equal("totalRuns", receipt.totalRuns, before + 1);
+      for (const [label, value] of [...leaks, ...misleading]) check.ok(`the receipt contains ${label}`, !text.includes(value));
       const all = await receiptMatches(check, receipt);
       check.equal("rows for the day after the retry", all.length, before + 1);
-      const mine = (await rest.rows("runs", { ...dayRuns, player_hash: `eq.${run.playerHash}` })).map(stored)
-        .sort((a, b) => micros(a.created_at) - micros(b.created_at));
+      // Raw records: `stored()` drops ip_hash.
+      const raw = await rest.rows("runs", { ...dayRuns, player_hash: `eq.${run.playerHash}` });
+      check.ok("a stored row of the player has an ip_hash that is absent or not null", raw.every(row => "ip_hash" in row && row.ip_hash === null));
+      const mine = raw.map(stored).sort((a, b) => micros(a.created_at) - micros(b.created_at));
       check.equal("first_attempt of the player's rows, oldest first", mine.map(row => row.first_attempt), [true, false]);
       check.equal("profit of the player's rows", mine.map(row => row.profit), [profit, profit]);
+      const board = await toLocal(`${local.url}?date=${run.date}&simVersion=3`);
+      const boardText = await board.text();
+      check.equal("board status after the retry", board.status, 200);
+      for (const [label, value] of [...leaks, ...misleading]) check.ok(`the board after the retry contains ${label}`, !boardText.includes(value));
     });
 
     const refusedBeforeTheDatabase = (name: string, table: string, filters: Filters, filing: unknown, status: number, body: string) =>
@@ -393,6 +419,7 @@ export async function runCases({ apiOrigin, keys, production, now, print }: Cont
         const sent = { ...calls };
         const text = await answer(check, await post(toLocal, local.filingUrl, filing), status);
         check.equal("body", text, body);
+        check.equal("database clients opened by the handler", opened(sent), { writeDb: 0, readDb: 0 });
         check.equal("database clients opened and requests sent by the handler", calls, sent);
         check.equal(`rows in ${table}`, await rest.count(table, filters), before);
       });

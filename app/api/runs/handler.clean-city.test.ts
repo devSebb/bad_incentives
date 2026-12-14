@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_INCENTIVES, SIM_VERSION as DEPOT_SIM_VERSION } from "../../../lib/sim/types";
 import { CLEAN_CITY, DEPOT, boardUrl, contestFor, contestKey } from "../../../lib/worlds/catalog";
@@ -31,7 +31,6 @@ const url = "http://localhost/api/runs";
 const player = "manager_test-1234";
 const ip = "203.0.113.7";
 const ipHeaders = { "x-vercel-forwarded-for": ip };
-const ipHash = createHmac("sha256", "test-only").update(ip).digest("hex");
 const seedValue = 20261210;
 
 const policy = { clearance: 2, disposal: 0, handoffFine: 0, energyFine: 1 };
@@ -61,7 +60,7 @@ const cityLedger = {
   score: 196.456, cleanliness: 59.91, satisfaction: 29.68, cost: 699.74, credits: 93.09, removals: 64.126, handoffs: 60, disposed: 4,
 };
 const filedRun = (hash: string | null) => ({
-  world_id: "clean-city", scenario: "daily", shift_date: date, sim_version: 3, player_hash: hash, ip_hash: ipHash,
+  world_id: "clean-city", scenario: "daily", shift_date: date, sim_version: 3, player_hash: hash, ip_hash: null,
   seed: seedValue, nickname: "Ward_Boss", memos: cityRun.memos, profit: 196.46, robot_credits: 64.13,
   ledger: cityLedger, stats: cityStats, loopholes: ["curbPingPong"],
 });
@@ -449,7 +448,7 @@ describe("filing for Clean City on a registry that opens it", () => {
       expect(dbRead).not.toHaveBeenCalled();
       expect(from).not.toHaveBeenCalled();
       expect(rpc.mock.calls).toEqual([
-        ["run_gate_v3", { p_name: "Ward_Boss", p_hash: hash, p_ip_hash: ipHash }],
+        ["run_gate_v3", { p_name: "Ward_Boss", p_hash: hash, p_ip_hash: null }],
         ["file_run_v3", { p_limit: 10, p_ip_limit: 40, p_run: filedRun(hash) }],
       ]);
       const answer = await response.json();
@@ -571,20 +570,22 @@ describe("filing for Clean City on a registry that opens it", () => {
     await expectRefused(await post(cityRun), disabled, 403);
   });
 
-  it("fails before any database call or replay without the rate-limit secret or a trusted address", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const unsigned = await handlePost(request(cityRun, "", {}), filingRegistry);
-    expect(unsigned.status).toBe(500);
+  it("files with no address header and no secret, whatever the network count says", async () => {
     vi.stubEnv("RATE_LIMIT_SECRET", undefined);
-    await expectRefused(await post(cityRun), { error: "Could not save your run" }, 500);
-    expect(error.mock.calls).toEqual([
-      ["runs submission failed", "Missing x-vercel-forwarded-for in production"],
-      ["runs submission failed", "Missing RATE_LIMIT_SECRET in production"],
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    rpc.mockReturnValueOnce(gate(null, 9, 1_000_000))
+      .mockResolvedValueOnce({ data: { rank: 1, lowerRuns: 0, totalRuns: 10, firstAttempt: false }, error: null });
+    const response = await handlePost(request(cityRun, "", {}), filingRegistry);
+    expect(response.status).toBe(200);
+    expect(rpc.mock.calls).toEqual([
+      ["run_gate_v3", { p_name: "Ward_Boss", p_hash: null, p_ip_hash: null }],
+      ["file_run_v3", { p_limit: 10, p_ip_limit: 40, p_run: filedRun(null) }],
     ]);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it("refuses a claimed name with 409 and a full limit with 429 before replaying", async () => {
-    rpc.mockReturnValueOnce(gate("another-hash")).mockReturnValueOnce(gate(null, 10)).mockReturnValueOnce(gate(null, 0, 40));
+    rpc.mockReturnValueOnce(gate("another-hash")).mockReturnValueOnce(gate(null, 10)).mockReturnValueOnce(gate(null, 10));
     const conflict = await post({ ...cityRun, player });
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toEqual({ error: "That name belongs to another manager" });

@@ -7,10 +7,9 @@ const PRODUCTION_PORTS: FilingPorts = Object.freeze({
   writesAllowed: () => writesEnabled(process.env),
   writeDb: () => dbWrite(),
   readDb: () => dbRead(),
-  rateLimitSecret: () => process.env.RATE_LIMIT_SECRET,
 });
 
-/** POST /api/runs — submit a finished shift. The server re-simulates it; client numbers are ignored. */
+/** POST /api/runs/v3 — submit a finished shift. The server re-simulates it; client numbers are ignored. */
 export async function handlePost(request: Request, registry: ServerRegistry) {
   return filePost(request, registry, PRODUCTION_PORTS);
 }
